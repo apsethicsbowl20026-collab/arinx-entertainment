@@ -127,6 +127,7 @@ export function detectProvider(raw) {
 
 export function providerLabel(video) {
   if (!video) return '';
+  if (video.provider === 'arinx-ai') return 'ARINX AI';
   if (video.provider === 'external') {
     if (video.embed?.type === 'youtube') return 'YouTube';
     if (video.embed?.type === 'vimeo') return 'Vimeo';

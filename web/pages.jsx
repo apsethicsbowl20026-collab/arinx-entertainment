@@ -164,7 +164,7 @@ function ShortSlide({video, muted, onToggleMute, onOpen, saved, onToggleSave, on
     <article className="short">
       {!isEmbed && video.thumb && <img className="short-bg" src={video.thumb} alt="" aria-hidden="true" />}
       {isEmbed ? (
-        <iframe className="short-media" src={video.embed.url} title={video.title} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />
+        <iframe className="short-media" src={video.embed.url} title={video.title} sandbox={video.embed.type === 'artifact' ? '' : undefined} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />
       ) : (
         <video ref={videoRef} className="short-media" src={video.url} poster={video.thumb || undefined} muted={muted} loop playsInline preload="metadata" onClick={toggle} />
       )}

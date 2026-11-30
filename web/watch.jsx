@@ -5,7 +5,7 @@ import {
   Volume2, VolumeX
 } from 'lucide-react';
 import {api, clamp, cx, fmtCount, fmtDuration, post, read, providerLabel, timeAgo, wideThumb, write} from './lib.js';
-import {Avatar, EmptyState, VideoRow, formatClock} from './components.jsx';
+import {Avatar, EmptyState, RoleBadge, VideoRow, formatClock} from './components.jsx';
 
 function Player({video, startAt, onProgress, onEnded, cinema, setCinema, notify}) {
   const shell = useRef(null);
@@ -97,7 +97,7 @@ function Player({video, startAt, onProgress, onEnded, cinema, setCinema, notify}
     return (
       <div className="player player-embed glass">
         <div className="embed-frame">
-          <iframe src={video.embed.url} title={video.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen loading="lazy" />
+          <iframe src={video.embed.url} title={video.title} sandbox={video.embed.type === 'artifact' ? '' : undefined} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen loading="lazy" />
         </div>
         <div className="embed-foot">
           <span className="badge provider">{label}</span>
@@ -290,7 +290,7 @@ export function Watch({video, videos, user, liked, saved, progress, onProgress, 
         <div className="creator-bar glass">
           <Avatar name={video.author || 'ARINX'} size={46} />
           <div className="creator-copy">
-            <b>{video.author || 'ARINX creator'}</b>
+            <b>{video.author || 'ARINX creator'} <RoleBadge role={video.authorRole} /></b>
             <small>{video.creatorId ? 'ARINX creator' : 'Wikimedia Commons'}{video.provider === 'external' ? ` · via ${providerLabel(video)}` : ''}</small>
           </div>
           {video.creatorId && user?.id !== video.creatorId && (
@@ -324,7 +324,7 @@ export function Watch({video, videos, user, liked, saved, progress, onProgress, 
                 <article className="comment" key={comment.id}>
                   <Avatar name={comment.name} size={36} />
                   <div>
-                    <b>{comment.name}<small>{timeAgo(comment.createdAt)}</small></b>
+                    <b>{comment.name} <RoleBadge role={comment.authorRole} /><small>{timeAgo(comment.createdAt)}</small></b>
                     <p>{comment.body}</p>
                   </div>
                 </article>

@@ -1,0 +1,144 @@
+import React, {useState} from 'react';
+import {ArrowRight, Check, Code2, Copy, Loader2, Play, Sparkles, Wand2, Zap} from 'lucide-react';
+import {CATEGORIES, api, cx} from './lib.js';
+import {RoleBadge} from './components.jsx';
+
+const EXAMPLES = [
+  {
+    label: 'Waveform',
+    prompt: 'Turn this into a cinematic pulsing blue waveform with a slow camera drift and soft grain.',
+    code: 'const wave = (x, t) => Math.sin(x * 0.04 + t) * 40;\nfor (let t = 0; t < 6; t += 0.1) draw(wave, t);'
+  },
+  {
+    label: 'Sorting',
+    prompt: 'Animate this sorting algorithm as glowing bars finding their order, deep blue background.',
+    code: 'for (let i = 0; i < items.length; i++)\n  if (items[i] > items[i + 1]) swap(i, i + 1);'
+  },
+  {
+    label: 'Starfield',
+    prompt: 'Make a calm starfield from this loop with glowing cyan particles drifting into a spiral.',
+    code: 'while (true) {\n  stars.forEach(s => s.move().twinkle());\n  render(stars);\n}'
+  }
+];
+
+export function ArinxAI({onOpen, onCreated, notify}) {
+  const [form, setForm] = useState({prompt: '', code: '', title: '', category: 'Technology', durationSec: 30});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const update = key => event => setForm(current => ({...current, [key]: event.target.value}));
+
+  const generate = async event => {
+    event.preventDefault();
+    if (!form.prompt.trim() && !form.code.trim()) { setError('Describe an idea or paste some code first.'); return; }
+    setBusy(true); setError('');
+    try {
+      const data = await api('arinx-ai', {method: 'POST', body: JSON.stringify(form)});
+      setResult(data);
+      notify('Arinx AI made your video');
+      if (onCreated) await onCreated(data);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+
+  const copyLink = async () => {
+    if (!result) return;
+    try {
+      await navigator.clipboard.writeText(`${location.origin}/?v=${result.id}`);
+      setCopied(true);
+      notify('Link copied');
+      setTimeout(() => setCopied(false), 2000);
+    } catch { notify('Copy failed — use the address bar after opening the video.', 'error'); }
+  };
+
+  return (
+    <div className="ai-page">
+      <header className="ai-head">
+        <div>
+          <span className="eyebrow"><Sparkles size={13} />ARINX AI · KEYLESS STUDIO</span>
+          <h1>Turn code into motion.</h1>
+          <p>Paste a snippet or describe an idea. Arinx AI writes an animated scene and ARINX plays it as a video — no API key, no bucket, no sign-in needed.</p>
+        </div>
+        <div className="ai-badge glass"><Zap size={16} /><span><b>kilo-auto/free</b><small>keyless · anyone can create</small></span></div>
+      </header>
+
+      <div className="ai-grid">
+        <form className="glass ai-editor" onSubmit={generate}>
+          <div className="ai-section-head">
+            <span><Code2 size={16} />Your source</span>
+            <div className="ai-examples">
+              {EXAMPLES.map(example => (
+                <button type="button" key={example.label} onClick={() => setForm(current => ({...current, prompt: example.prompt, code: example.code, title: example.label + ' study'}))}>{example.label}</button>
+              ))}
+            </div>
+          </div>
+          <label className="field">
+            <span>What should the video show?</span>
+            <div className="field-control"><textarea rows={2} value={form.prompt} onChange={update('prompt')} placeholder="Animate a blue waveform that grows into a city skyline…" maxLength={2000} /></div>
+          </label>
+          <label className="field">
+            <span>Code or subject <em>optional</em></span>
+            <div className="field-control ai-code"><textarea rows={7} value={form.code} onChange={update('code')} placeholder={'function frame(t) {\n  return Math.sin(t) * 42;\n}'} maxLength={16000} spellCheck={false} /></div>
+          </label>
+          <div className="ai-fields">
+            <label className="field">
+              <span>Title <em>optional</em></span>
+              <div className="field-control"><input value={form.title} onChange={update('title')} placeholder="Leave blank — AI decides" maxLength={120} /></div>
+            </label>
+            <label className="field">
+              <span>Category</span>
+              <div className="field-control"><select value={form.category} onChange={update('category')}>{CATEGORIES.filter(c => c !== 'All').map(c => <option key={c}>{c}</option>)}</select></div>
+            </label>
+          </div>
+          <label className="field ai-duration">
+            <span>Length: <b>{form.durationSec}s</b></span>
+            <input type="range" min="10" max="120" step="5" value={form.durationSec} onChange={update('durationSec')} />
+          </label>
+          {error && <div className="form-error">{error}</div>}
+          <button className="btn btn-primary btn-wide btn-lg" disabled={busy}>
+            {busy ? <Loader2 size={18} className="spin" /> : <Wand2 size={18} />}
+            {busy ? 'Directing your scene…' : 'Generate video'}
+          </button>
+          <p className="ai-note">Free Kilo routing is rate-limited by IP (~200 requests/hour). Scenes are stored in ARINX and playable by everyone.</p>
+        </form>
+
+        <section className="glass ai-preview">
+          <header className="ai-section-head">
+            <span><Play size={15} />Preview</span>
+            {result && <span className="ai-ready"><Check size={13} />Ready</span>}
+          </header>
+          {result ? (
+            <>
+              <div className="ai-frame-wrap">
+                <iframe className="ai-frame" src={result.embed.url} title={result.title} sandbox="" />
+              </div>
+              <div className="ai-result-copy">
+                <h2>{result.title}</h2>
+                <p>{result.description}</p>
+                <div className="ai-result-meta">
+                  <span>{result.author} <RoleBadge role={result.authorRole} /></span>
+                  <span>·</span>
+                  <span>{result.durationSec}s</span>
+                  <span>·</span>
+                  <span>{result.model}</span>
+                </div>
+                <div className="ai-result-actions">
+                  <button className="btn btn-primary" onClick={() => onOpen(result)}><Play size={15} />Open in player</button>
+                  <button className="btn btn-glass" onClick={copyLink}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? 'Copied' : 'Copy link'}</button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="ai-placeholder">
+              <span className="ai-orbit"><Sparkles size={26} /></span>
+              <b>Your scene appears here</b>
+              <p>AI-written HTML/CSS animation, rendered fullscreen in a safe frame.</p>
+              <span className="ai-steps"><i>1</i>Prompt or code <ArrowRight size={12} /><i>2</i>Kilo auto-free <ArrowRight size={12} /><i>3</i>Playable video</span>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

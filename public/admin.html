@@ -67,6 +67,15 @@
   input[type=search]{background:rgba(5,13,28,.6);color:#eaf3ff;border-color:var(--line)}
   #toast{background:linear-gradient(135deg,#2f7bff,#0b72e0);box-shadow:0 12px 30px rgba(47,123,255,.4)}
   .gate a.button{background:linear-gradient(135deg,#2f7bff,#0b72e0);box-shadow:0 10px 24px rgba(47,123,255,.35)}
+  .role-mark{display:inline-flex;vertical-align:middle;margin-left:4px;font-size:14px;line-height:1}
+  .role-mark.owner{color:#5aa8ff;filter:drop-shadow(0 0 6px rgba(90,168,255,.7))}
+  .role-mark.admin{color:#6fb9ff;filter:drop-shadow(0 0 5px rgba(111,185,255,.5))}
+  .status{display:inline-block;padding:2px 8px;border-radius:99px;font-size:10px;font-weight:700;background:rgba(74,222,128,.14);color:#86efac}
+  .status.suspended{background:rgba(255,120,120,.16);color:#ff9aa8}
+  .owner-panel{border:1px solid rgba(77,141,255,.4);background:linear-gradient(135deg,rgba(47,123,255,.14),rgba(57,216,255,.04));border-radius:16px;padding:16px 18px;margin-bottom:22px}
+  .owner-panel h2{margin:0 0 6px;border:0;padding:0}
+  .owner-panel p{margin:0;color:var(--muted);font-size:12px}
+  select{font:inherit;background:rgba(5,13,28,.6);color:#eaf3ff;border:1px solid var(--line);border-radius:8px;padding:6px 9px}
 </style>
 </head>
 <body>
@@ -82,13 +91,25 @@
 </div>
 
 <main id="app" hidden>
+  <section class="owner-panel" id="owner-panel" hidden>
+    <h2>Owner panel</h2>
+    <p>Full control: hire admins, suspend or restore any member, and permanently delete accounts, videos or comments. Admin accounts can only temporarily suspend regular members.</p>
+  </section>
   <h1>Site overview</h1>
   <div class="cards" id="counts"></div>
 
   <h2>Members</h2>
-  <input id="user-search" type="search" placeholder="Search by name or email…" autocomplete="off"/>
+  <div class="row-actions" style="margin-bottom:10px">
+    <input id="user-search" type="search" placeholder="Search by name or email…" autocomplete="off"/>
+    <select id="suspend-duration" aria-label="Suspension length">
+      <option value="60">Suspend for 1 hour</option>
+      <option value="1440" selected>Suspend for 1 day</option>
+      <option value="10080">Suspend for 7 days</option>
+      <option value="43200">Suspend for 30 days</option>
+    </select>
+  </div>
   <table>
-    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
     <tbody id="user-rows"></tbody>
   </table>
 
@@ -97,7 +118,7 @@
     <thead><tr><th>Title</th><th>Creator</th><th>Category</th><th>Uploaded</th><th>Actions</th></tr></thead>
     <tbody id="video-rows"></tbody>
   </table>
-  <p class="muted">Wikimedia Commons sample videos are not listed — they are external and cannot be removed here.</p>
+  <p class="muted">Uploads and Arinx AI scenes can be removed here. The seeded sample catalog has been removed.</p>
 
   <h2>Recent comments</h2>
   <table>
@@ -120,39 +141,52 @@ const api = async (path, options = {}) => {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDate = t => (!t || t < 1000000000000) ? '—' : new Date(t).toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});
 const toast = msg => { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 4000); };
-const roleTag = role => `<span class="tag ${esc(role)}">${esc(role)}</span>`;
+const roleMark = role => role === 'owner' ? '<span class="role-mark owner" title="Owner">♛</span>' : role === 'admin' ? '<span class="role-mark admin" title="Verified admin">✓</span>' : '';
+const roleTag = role => `<span class="tag ${esc(role)}">${roleMark(role)} ${esc(role)}</span>`;
+const nameWithMark = (name, role) => `${esc(name)} ${roleMark(role)}`;
 let me = null;
 
 async function loadOverview() {
   const d = await api('admin/overview');
   $('#counts').innerHTML = [
-    ['users','Users'],['videos','Videos'],['comments','Comments'],['likes','Likes'],['subscriptions','Subscriptions']
-  ].map(([k, label]) => `<div class="card"><b>${esc(d.counts[k])}</b><span>${label}</span></div>`).join('');
+    ['users','Users'],['suspended','Suspended'],['videos','Videos'],['aiVideos','AI scenes'],['comments','Comments'],['subscriptions','Subscriptions']
+  ].map(([k, label]) => `<div class="card"><b>${esc(d.counts[k] ?? 0)}</b><span>${label}</span></div>`).join('');
 }
 
 async function loadUsers(q = '') {
   const d = await api('admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
   $('#user-rows').innerHTML = d.users.map(u => {
-    const isMe = u.id === me.id, isOwner = u.role === 'owner';
-    const canGrant = me.role === 'owner' && !isMe && !isOwner;
-    const promoteBtn = u.role === 'user'
-      ? `<button data-role="admin" data-id="${esc(u.id)}" ${canGrant ? '' : 'disabled'}>Make admin</button>`
-      : (u.role === 'admin' ? `<button data-role="user" data-id="${esc(u.id)}" ${!isMe && !isOwner ? '' : 'disabled'}>Demote</button>` : '');
-    return `<tr><td>${esc(u.name)}</td><td class="email">${esc(u.email)}</td><td>${roleTag(u.role)}</td><td>${fmtDate(u.createdAt)}</td><td><div class="row-actions">${promoteBtn}<button class="danger" data-delete="${esc(u.id)}" ${(!isMe && !isOwner) ? '' : 'disabled'}>Delete</button></div></td></tr>`;
-  }).join('') || '<tr><td colspan="5" class="muted">No members found.</td></tr>';
+    const isMe = u.id === me.id, isOwner = u.role === 'owner', owner = me.role === 'owner';
+    const canManage = owner ? (!isMe && !isOwner) : (u.role === 'user' && !isMe);
+    const active = !!(u.suspended && (!u.suspendedUntil || u.suspendedUntil > Date.now()));
+    const status = active
+      ? `<span class="status suspended">${u.suspendedUntil ? 'Suspended · ' + fmtDate(u.suspendedUntil) : 'Suspended'}</span>`
+      : '<span class="status">Active</span>';
+    let actions = '';
+    if (owner && canManage) actions += u.role === 'admin'
+      ? `<button data-role="user" data-id="${esc(u.id)}">Demote</button>`
+      : `<button data-role="admin" data-id="${esc(u.id)}">Make admin</button>`;
+    if (canManage) actions += active
+      ? `<button data-restore="${esc(u.id)}">Restore</button>`
+      : `<button data-suspend="${esc(u.id)}">Suspend</button>`;
+    if (owner && canManage) actions += `<button class="danger" data-delete="${esc(u.id)}">Delete</button>`;
+    return `<tr><td>${nameWithMark(u.name, u.role)}</td><td class="email">${esc(u.email)}</td><td>${roleTag(u.role)}</td><td>${status}</td><td>${fmtDate(u.createdAt)}</td><td><div class="row-actions">${actions}</div></td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="muted">No members found.</td></tr>';
 }
 
 async function loadVideos() {
   const d = await api('admin/videos');
+  const owner = me.role === 'owner';
   $('#video-rows').innerHTML = d.videos.map(v =>
-    `<tr><td>${esc(v.title)}</td><td>${esc(v.name)}<br><span class="muted">${esc(v.email)}</span></td><td>${esc(v.category)}</td><td>${fmtDate(v.createdAt)}</td><td><button class="danger" data-del-video="${esc(v.id)}">Delete</button></td></tr>`
+    `<tr><td>${esc(v.title)}</td><td>${nameWithMark(v.name, v.role)}<br><span class="muted">${esc(v.email)}</span></td><td>${esc(v.category)}</td><td>${fmtDate(v.createdAt)}</td><td>${owner ? `<button class="danger" data-del-video="${esc(v.id)}">Delete</button>` : '<span class="muted">—</span>'}</td></tr>`
   ).join('') || '<tr><td colspan="5" class="muted">No uploads yet.</td></tr>';
 }
 
 async function loadComments() {
   const d = await api('admin/comments');
+  const owner = me.role === 'owner';
   $('#comment-rows').innerHTML = d.comments.map(c =>
-    `<tr><td>${esc(c.name)}<br><span class="muted">${esc(c.email)}</span></td><td>${esc(c.body)}</td><td>${fmtDate(c.createdAt)}</td><td><button class="danger" data-del-comment="${esc(c.id)}">Delete</button></td></tr>`
+    `<tr><td>${nameWithMark(c.name, c.role)}<br><span class="muted">${esc(c.email)}</span></td><td>${esc(c.body)}</td><td>${fmtDate(c.createdAt)}</td><td>${owner ? `<button class="danger" data-del-comment="${esc(c.id)}">Delete</button>` : '<span class="muted">—</span>'}</td></tr>`
   ).join('') || '<tr><td colspan="4" class="muted">No comments yet.</td></tr>';
 }
 
@@ -170,6 +204,15 @@ document.addEventListener('click', async event => {
       if (!confirm('Delete this account and ALL of its uploads, comments, likes and subscriptions? This cannot be undone.')) return;
       await api(`admin/users/${t.dataset.delete}`, {method:'DELETE'});
       toast('Account deleted.');
+    } else if (t.dataset.suspend) {
+      const minutes = Number($('#suspend-duration').value) || 1440;
+      const label = minutes >= 1440 ? Math.round(minutes / 1440) + ' day(s)' : minutes + ' minutes';
+      if (!confirm(`Suspend this account for ${label}? All of their sessions will end immediately.`)) return;
+      await api(`admin/users/${t.dataset.suspend}/suspend`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({minutes})});
+      toast('Account suspended temporarily.');
+    } else if (t.dataset.restore) {
+      await api(`admin/users/${t.dataset.restore}/restore`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      toast('Account restored — they can sign in again.');
     } else if (t.dataset.delVideo) {
       if (!confirm('Delete this video permanently?')) return;
       await api(`admin/videos/${t.dataset.delVideo}`, {method:'DELETE'});
@@ -201,9 +244,10 @@ $('#logout').addEventListener('click', async e => {
       return;
     }
     me = user;
-    $('#whoami').textContent = `${user.name} · ${user.role}`;
+    $('#whoami').innerHTML = `${nameWithMark(user.name, user.role)} · ${esc(user.role)}`;
     $('#logout').hidden = false;
     $('#app').hidden = false;
+    $('#owner-panel').hidden = user.role !== 'owner';
     await refresh();
   } catch (err) {
     $('#gate-msg').textContent = 'Could not reach the platform: ' + err.message;

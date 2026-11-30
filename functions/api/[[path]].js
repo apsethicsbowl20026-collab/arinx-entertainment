@@ -16,6 +16,63 @@ const CATEGORIES = ['Entertainment','Animation','Movies','Science','Gaming','Mus
 const R2_UPLOAD_LIMIT = 50 * 1024 * 1024;
 const D1_UPLOAD_LIMIT = 16 * 1024 * 1024;
 const CHUNK_SIZE = 512 * 1024;
+const AI_MODEL = 'kilo-auto/free';
+const KILO_ENDPOINT = 'https://api.kilo.ai/api/gateway/chat/completions';
+const AI_SYSTEM = `You are Arinx AI, a video scene director. Convert the user's code or idea into ONE self-contained HTML animation that can be played as a video. Reply with ONLY a single JSON object, no markdown fences, no commentary: {"title":string,"description":string,"html":string}. The html must be a complete HTML document: 16:9 stage, pure CSS/SVG animation (no scripts, no external assets, no network), a deep blue/cyan/cinematic palette, visible motion for at least 20 seconds, and a short caption describing the code/idea. Keep html under 60000 characters. Escape quotes correctly so the JSON is valid.`;
+function extractJson(text) {
+  const cleaned = String(text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  try { return JSON.parse(cleaned); } catch { /* try embedded object */ }
+  const start = cleaned.indexOf('{'), end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(cleaned.slice(start, end + 1)); } catch { return null; }
+}
+function sanitizeArtifactHtml(input) {
+  return String(input || '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .slice(0, 120000);
+}
+async function generateArtifact(code, prompt, model = AI_MODEL) {
+  const instruction = `User prompt: ${prompt || 'Turn this code into a short video.'}\n\nCode or subject:\n${code}`;
+  const response = await fetch(KILO_ENDPOINT, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model, messages: [{role: 'system', content: AI_SYSTEM}, {role: 'user', content: instruction}], max_tokens: 5000, temperature: 0.6}),
+    signal: AbortSignal.timeout(45000)
+  });
+  if (!response.ok) throw new Error(`Arinx AI could not reach the model (${response.status}). Please try again in a moment.`);
+  const data = await response.json();
+  const message = data.choices?.[0]?.message || {};
+  const parsed = extractJson(message.content || message.reasoning || '');
+  if (!parsed || !parsed.html || typeof parsed.html !== 'string') throw new Error('The AI did not return a video scene. Try a shorter prompt.');
+  return {
+    title: CLEAN(parsed.title).slice(0, 120) || 'Arinx AI creation',
+    description: CLEAN(parsed.description).slice(0, 5000),
+    html: sanitizeArtifactHtml(parsed.html),
+    model: String(data.model || model).slice(0, 80)
+  };
+}
+async function aiSystemUser(db) {
+  const id = 'arinx-ai-system';
+  if (!await db.prepare('SELECT id FROM users WHERE id=?').bind(id).first()) {
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    await db.prepare('INSERT OR IGNORE INTO users (id,email,name,password,salt,created_at) VALUES (?,?,?,?,?,?)')
+      .bind(id, 'ai@arinx.internal', 'ARINX AI', hex(crypto.getRandomValues(new Uint8Array(32))), salt, Date.now()).run();
+  }
+  return id;
+}
+function suspensionOf(user) {
+  if (!user || !user.suspended) return null;
+  if (user.suspended_until && user.suspended_until <= Date.now()) return null;
+  return user.suspended_until ? `until ${new Date(user.suspended_until).toLocaleString()}` : 'until restored by an admin';
+}
+function canManageTarget(actor, target) {
+  if (!target || target.role === 'owner') return 'The owner account cannot be managed.';
+  if (target.id === actor.id) return 'You cannot manage your own account.';
+  if (actor.role !== 'owner' && target.role !== 'user') return 'Admins can only manage regular member accounts.';
+  return null;
+}
 const POSTER_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v']);
 const CLEAN = value => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
@@ -23,7 +80,17 @@ const CLEAN = value => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u
 async function currentUser(req, db) {
   const token = req.headers.get('Cookie')?.match(/(?:^|;\s*)arinx_session=([a-f0-9]+)/)?.[1];
   if (!token) return null;
-  return db.prepare('SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?').bind(await hash(token), Date.now()).first();
+  const account = await db.prepare('SELECT u.id, u.name, u.role, u.suspended, u.suspended_until FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?').bind(await hash(token), Date.now()).first();
+  if (!account) return null;
+  if (account.suspended && account.suspended_until && account.suspended_until <= Date.now()) {
+    await db.prepare('UPDATE users SET suspended=0,suspended_until=0 WHERE id=?').bind(account.id).run();
+    account.suspended = 0;
+  }
+  if (suspensionOf(account)) {
+    await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(account.id).run();
+    return null;
+  }
+  return {id: account.id, name: account.name, role: account.role};
 }
 async function session(db, user) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -62,6 +129,7 @@ function archiveId(value) {
   return String(value || '').match(/archive\.org\/(?:details|embed)\/([^/?#]+)/)?.[1] || '';
 }
 function embedInfo(v) {
+  if (v.embed_type === 'artifact') return {type: 'artifact', id: v.id, url: `/api/artifact/${v.id}`};
   if (!['youtube', 'vimeo', 'archive'].includes(v.embed_type)) return null;
   const id = v.embed_type === 'youtube' ? youtubeId(v.source_url) : v.embed_type === 'vimeo' ? vimeoId(v.source_url) : archiveId(v.source_url);
   if (!id) return null;
@@ -84,13 +152,14 @@ function mapManagedVideo(v) {
     createdAt: v.createdAt,
     creatorId: v.creatorId,
     author: v.author,
+    authorRole: v.authorRole || '',
     url: embed ? '' : `/api/media/${v.id}`,
     embed,
     thumb: v.thumb_url || (hasThumb ? `/api/thumb/${v.id}` : ''),
     durationSec: v.duration_sec || 0,
     sourceUrl: v.source_url || '',
     provider,
-    license: provider === 'external' ? 'Published from an external source' : 'Uploaded by creator'
+    license: provider === 'external' ? 'Published from an external source' : provider === 'arinx-ai' ? 'Made with ARINX AI · keyless Kilo model' : 'Uploaded by creator'
   };
 }
 
@@ -180,6 +249,7 @@ async function deleteVideoCascade(db, env, id) {
   }
   await db.prepare('DELETE FROM media_chunks WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM video_thumbs WHERE video_id=?').bind(id).run();
+  await db.prepare('DELETE FROM ai_artifacts WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM likes WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM comments WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM videos WHERE id=?').bind(id).run();
@@ -199,7 +269,8 @@ export async function onRequest({request:req, env}) {
       bindings: {db: !!db, media: !!env.MEDIA},
       database: db ? 'ok' : 'not-configured',
       storage: env.MEDIA ? 'r2' : 'd1',
-      uploadLimitMB: Math.floor((env.MEDIA ? R2_UPLOAD_LIMIT : D1_UPLOAD_LIMIT) / 1048576)
+      uploadLimitMB: Math.floor((env.MEDIA ? R2_UPLOAD_LIMIT : D1_UPLOAD_LIMIT) / 1048576),
+      ai: {provider: 'kilo', model: AI_MODEL, keyless: true}
     };
     if (db) {
       try { await db.prepare('SELECT 1 AS ok').first(); }
@@ -234,13 +305,20 @@ export async function onRequest({request:req, env}) {
       if (body.action === 'login') {
         const account = await db.prepare('SELECT * FROM users WHERE email=?').bind(email).first();
         if (!account || (await passwordHash(password, account.salt)) !== account.password) return fail('Incorrect email or password.', 401);
+        if (account.suspended && account.suspended_until && account.suspended_until <= Date.now()) {
+          await db.prepare('UPDATE users SET suspended=0,suspended_until=0 WHERE id=?').bind(account.id).run();
+          account.suspended = 0;
+          account.suspended_until = 0;
+        }
+        const suspended = suspensionOf(account);
+        if (suspended) return fail(`This account is suspended ${suspended}.`, 403);
         return json({user: publicUser(account)}, 200, {'Set-Cookie': cookie(await session(db, account), 2592000)});
       }
       return fail('Unknown action');
     }
 
     if (path === 'videos' && method === 'GET') {
-      const rows = await db.prepare(`SELECT v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,u.id AS creatorId,u.name AS author,
+      const rows = await db.prepare(`SELECT v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,u.id AS creatorId,u.name AS author,u.role AS authorRole,
         EXISTS(SELECT 1 FROM video_thumbs t WHERE t.video_id=v.id) AS hasThumb
         FROM videos v JOIN users u ON u.id=v.user_id ORDER BY v.created_at DESC LIMIT 200`).all();
       return json({videos: rows.results.map(mapManagedVideo)});
@@ -378,7 +456,7 @@ export async function onRequest({request:req, env}) {
       const [, id, kind] = match;
       if (!(await videoExists(db, id))) return fail('Video not found.', 404);
       if (kind === 'comments' && method === 'GET') {
-        const rows = await db.prepare('SELECT c.id,c.body,c.created_at AS createdAt,u.name FROM comments c JOIN users u ON u.id=c.user_id WHERE c.video_id=? ORDER BY c.created_at DESC LIMIT 100').bind(id).all();
+        const rows = await db.prepare('SELECT c.id,c.body,c.created_at AS createdAt,u.name,u.role AS authorRole FROM comments c JOIN users u ON u.id=c.user_id WHERE c.video_id=? ORDER BY c.created_at DESC LIMIT 100').bind(id).all();
         return json({comments: rows.results});
       }
       if (kind === 'likes' && method === 'GET') {
@@ -420,6 +498,48 @@ export async function onRequest({request:req, env}) {
       return json({creators: rows.results.map(r => r.creator_id)});
     }
 
+    if (path === 'arinx-ai' && method === 'POST') {
+      const body = await req.json();
+      const code = CLEAN(body.code).slice(0, 16000);
+      const prompt = CLEAN(body.prompt).slice(0, 2000);
+      const titleHint = CLEAN(body.title).slice(0, 120);
+      if (!code && !prompt) return fail('Describe an idea or paste some code first.');
+      const generated = await generateArtifact(code, prompt, String(env.KILO_MODEL || AI_MODEL).slice(0, 80));
+      const category = CATEGORIES.includes(body.category) ? body.category : 'Technology';
+      const duration = Math.min(Math.max(Number(body.durationSec) || 30, 10), 180);
+      const creator = user?.id || await aiSystemUser(db);
+      const id = crypto.randomUUID();
+      await db.prepare('INSERT INTO videos (id,user_id,title,description,category,object_key,content_type,created_at,source_url,embed_type,provider,duration_sec,thumb_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(id, creator, generated.title, generated.description, category, '', 'text/html', Date.now(), '', 'artifact', 'arinx-ai', duration, '')
+        .run();
+      await db.prepare('INSERT INTO ai_artifacts (video_id,html,prompt,model,created_at) VALUES (?,?,?,?,?)')
+        .bind(id, generated.html, `${prompt}\n${code}`.slice(0, 4000), generated.model, Date.now()).run();
+      return json({
+        id,
+        title: generated.title,
+        description: generated.description,
+        author: user?.name || 'ARINX AI',
+        authorRole: user?.role || '',
+        provider: 'arinx-ai',
+        embed: {type: 'artifact', url: `/api/artifact/${id}`},
+        durationSec: duration,
+        model: generated.model
+      }, 201);
+    }
+
+    if (path.startsWith('artifact/') && method === 'GET') {
+      const id = path.slice('artifact/'.length);
+      const row = await db.prepare('SELECT html FROM ai_artifacts WHERE video_id=?').bind(id).first();
+      if (!row) return fail('AI video not found.', 404);
+      return new Response(row.html, {headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'ALLOWALL',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; media-src data:; font-src data:; script-src 'none'; connect-src 'none'; frame-ancestors 'self'"
+      }});
+    }
+
     if (path.startsWith('admin')) {
       if (!isAdmin(user)) return fail('Admin access required.', 403);
       const count = async sql => (await db.prepare(sql).first()).count;
@@ -429,41 +549,69 @@ export async function onRequest({request:req, env}) {
           videos: await count('SELECT COUNT(*) AS count FROM videos'),
           comments: await count('SELECT COUNT(*) AS count FROM comments'),
           likes: await count('SELECT COUNT(*) AS count FROM likes'),
-          subscriptions: await count('SELECT COUNT(*) AS count FROM subscriptions')
+          subscriptions: await count('SELECT COUNT(*) AS count FROM subscriptions'),
+          suspended: (await db.prepare('SELECT COUNT(*) AS count FROM users WHERE suspended=1 AND (suspended_until=0 OR suspended_until>?)').bind(Date.now()).first()).count,
+          aiVideos: await count("SELECT COUNT(*) AS count FROM videos WHERE provider='arinx-ai'")
         };
         const storage = await db.prepare('SELECT COUNT(*) AS chunks, COALESCE(SUM(length(bytes)),0) AS bytes FROM media_chunks').first();
-        const recentUsers = (await db.prepare('SELECT id,name,email,role,created_at AS createdAt FROM users ORDER BY created_at DESC LIMIT 5').all()).results;
+        const recentUsers = (await db.prepare('SELECT id,name,email,role,suspended,suspended_until AS suspendedUntil,created_at AS createdAt FROM users ORDER BY created_at DESC LIMIT 5').all()).results;
         const recentVideos = (await db.prepare('SELECT v.id,v.title,v.created_at AS createdAt,u.name FROM videos v JOIN users u ON u.id=v.user_id ORDER BY v.created_at DESC LIMIT 5').all()).results;
         return json({counts, storage, recentUsers, recentVideos});
       }
       if (path === 'admin/users' && method === 'GET') {
         const q = (url.searchParams.get('q') || '').trim().toLowerCase();
         const esc = s => s.replace(/[\\%_]/g, c => '\\' + c);
+        const columns = 'id,name,email,role,suspended,suspended_until AS suspendedUntil,created_at AS createdAt';
         const rows = q
-          ? await db.prepare("SELECT id,name,email,role,created_at AS createdAt FROM users WHERE lower(name) LIKE ? ESCAPE '\\' OR lower(email) LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 100").bind(`%${esc(q)}%`, `%${esc(q)}%`).all()
-          : await db.prepare('SELECT id,name,email,role,created_at AS createdAt FROM users ORDER BY created_at DESC LIMIT 100').all();
+          ? await db.prepare(`SELECT ${columns} FROM users WHERE lower(name) LIKE ? ESCAPE '\\' OR lower(email) LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 100`).bind(`%${esc(q)}%`, `%${esc(q)}%`).all()
+          : await db.prepare(`SELECT ${columns} FROM users ORDER BY created_at DESC LIMIT 100`).all();
         return json({users: rows.results});
       }
-      let m = path.match(/^admin\/users\/([^/]+)\/role$/);
+      let m = path.match(/^admin\/users\/([^/]+)\/suspend$/);
       if (m && method === 'POST') {
+        const id = m[1], body = await req.json();
+        const target = await db.prepare('SELECT id,name,role FROM users WHERE id=?').bind(id).first();
+        if (!target) return fail('User not found.', 404);
+        const blocked = canManageTarget(user, target);
+        if (blocked) return fail(blocked, 403);
+        const minutes = Math.min(Math.max(Number(body.minutes) || 1440, 5), 525600);
+        const until = Date.now() + minutes * 60000;
+        await db.prepare('UPDATE users SET suspended=1,suspended_until=? WHERE id=?').bind(until, id).run();
+        await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
+        return json({ok: true, id, suspendedUntil: until});
+      }
+      m = path.match(/^admin\/users\/([^/]+)\/restore$/);
+      if (m && method === 'POST') {
+        const id = m[1];
+        const target = await db.prepare('SELECT id,name,role FROM users WHERE id=?').bind(id).first();
+        if (!target) return fail('User not found.', 404);
+        const blocked = canManageTarget(user, target);
+        if (blocked) return fail(blocked, 403);
+        await db.prepare('UPDATE users SET suspended=0,suspended_until=0 WHERE id=?').bind(id).run();
+        return json({ok: true, id});
+      }
+      m = path.match(/^admin\/users\/([^/]+)\/role$/);
+      if (m && method === 'POST') {
+        if (user.role !== 'owner') return fail('Only the owner can hire or change admins.', 403);
         const id = m[1], body = await req.json();
         const role = String(body.role || '');
         if (!['user', 'admin'].includes(role)) return fail('Role must be "user" or "admin".');
         const target = await db.prepare('SELECT id,role FROM users WHERE id=?').bind(id).first();
         if (!target) return fail('User not found.', 404);
-        if (target.id === user.id) return fail('You cannot change your own role.');
+        const blocked = canManageTarget(user, target);
+        if (blocked) return fail(blocked, 403);
         if (target.role === 'owner') return fail('The owner account cannot be changed.');
-        if (user.role !== 'owner' && role === 'admin') return fail('Only the owner can grant admin.');
         await db.prepare('UPDATE users SET role=? WHERE id=?').bind(role, id).run();
         return json({ok: true, id, role});
       }
       m = path.match(/^admin\/users\/([^/]+)$/);
       if (m && method === 'DELETE') {
+        if (user.role !== 'owner') return fail('Only the owner can permanently delete accounts.', 403);
         const id = m[1];
-        if (id === user.id) return fail('You cannot delete your own account.');
-        const target = await db.prepare('SELECT id,role FROM users WHERE id=?').bind(id).first();
+        const target = await db.prepare('SELECT id,name,role FROM users WHERE id=?').bind(id).first();
         if (!target) return fail('User not found.', 404);
-        if (target.role === 'owner') return fail('The owner account cannot be deleted.');
+        const blocked = canManageTarget(user, target);
+        if (blocked) return fail(blocked, 403);
         const videos = (await db.prepare('SELECT id FROM videos WHERE user_id=?').bind(id).all()).results;
         for (const video of videos) await deleteVideoCascade(db, env, video.id);
         await db.prepare('DELETE FROM likes WHERE user_id=?').bind(id).run();
@@ -474,21 +622,23 @@ export async function onRequest({request:req, env}) {
         return json({ok: true});
       }
       if (path === 'admin/comments' && method === 'GET') {
-        const rows = (await db.prepare('SELECT c.id,c.body,c.created_at AS createdAt,c.video_id AS videoId,u.name,u.email FROM comments c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC LIMIT 100').all()).results;
+        const rows = (await db.prepare('SELECT c.id,c.body,c.created_at AS createdAt,c.video_id AS videoId,u.name,u.email,u.role AS role FROM comments c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC LIMIT 100').all()).results;
         return json({comments: rows});
       }
       m = path.match(/^admin\/comments\/([^/]+)$/);
       if (m && method === 'DELETE') {
+        if (user.role !== 'owner') return fail('Only the owner can delete comments.', 403);
         const result = await db.prepare('DELETE FROM comments WHERE id=?').bind(m[1]).run();
         if (result.meta && result.meta.changes === 0) return fail('Comment not found.', 404);
         return json({ok: true});
       }
       if (path === 'admin/videos' && method === 'GET') {
-        const rows = (await db.prepare('SELECT v.id,v.title,v.category,v.created_at AS createdAt,v.provider,v.source_url AS sourceUrl,u.name,u.email FROM videos v JOIN users u ON u.id=v.user_id ORDER BY v.created_at DESC LIMIT 100').all()).results;
+        const rows = (await db.prepare('SELECT v.id,v.title,v.category,v.created_at AS createdAt,v.provider,v.source_url AS sourceUrl,u.name,u.email,u.role AS role FROM videos v JOIN users u ON u.id=v.user_id ORDER BY v.created_at DESC LIMIT 100').all()).results;
         return json({videos: rows});
       }
       m = path.match(/^admin\/videos\/([^/]+)$/);
       if (m && method === 'DELETE') {
+        if (user.role !== 'owner') return fail('Only the owner can delete videos.', 403);
         const deleted = await deleteVideoCascade(db, env, m[1]);
         if (!deleted) return fail('Video not found.', 404);
         return json({ok: true});

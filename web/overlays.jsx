@@ -304,6 +304,7 @@ export function CommandPalette({open, onClose, videos, actions, onNavigate, onOp
       .map(video => ({kind: 'video', video, id: `video-${video.id}`, label: video.title, hint: `${video.author || 'ARINX'} · ${video.category}`}));
     const goItems = onNavigate && !q ? [
       {kind: 'go', id: 'go-home', label: 'Discover', hint: 'Home', run: () => onNavigate({page: 'home'})},
+      {kind: 'go', id: 'go-ai', label: 'Arinx AI', hint: 'Code → video', run: () => onNavigate({page: 'ai'})},
       {kind: 'go', id: 'go-shorts', label: 'Shorts', hint: 'Vertical feed', run: () => onNavigate({page: 'shorts'})},
       {kind: 'go', id: 'go-library', label: 'Library', hint: 'History & saved', run: () => onNavigate({page: 'library'})}
     ] : [];

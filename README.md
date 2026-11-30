@@ -1,6 +1,8 @@
 # ARINX
 
-ARINX is a video-sharing starter built for **Cloudflare Pages** with a deep-blue, glass-and-aurora interface. It includes a bento discovery feed, search and category filters, a custom player with resume and cinema mode, a vertical Shorts feed, watch history and Watch later (stored in the browser), accounts, uploads, likes, comments and creator subscriptions. The sample catalog consists of freely licensed Wikimedia Commons videos; each watch page links to its source and attribution.
+ARINX is a video-sharing starter built for **Cloudflare Pages** with a deep-blue, glass-and-aurora interface styled like a focused YouTube. It includes a browsing feed, search and category filters, a custom player with resume and cinema mode, a vertical Shorts feed, watch history and Watch later (stored in the browser), accounts, uploads, likes, comments and creator subscriptions. The seeded sample catalog has been removed — the feed starts empty.
+
+**Arinx AI** turns code or a short prompt into a playable animated scene. It uses Kilo's keyless `kilo-auto/free` router (no API key), stores the generated HTML/CSS animation in D1, and plays it in a sandboxed frame. Anyone can create a video — no account required.
 
 **No R2 bucket is required.** Uploaded videos are stored as 512 KB chunks in the D1 database that already powers accounts, so small uploads work on a plain Pages + D1 setup. If an R2 binding named `MEDIA` is present, ARINX automatically prefers R2 and raises the upload limit to 50 MB. You can also publish external links from **YouTube, Vimeo, Internet Archive, or a direct MP4/WebM/MOV URL** without copying any media.
 
@@ -9,7 +11,7 @@ This is **not a 1:1 functional equivalent of YouTube**. In particular it does no
 ## Deploy with Cloudflare Pages
 
 1. In Cloudflare, create a D1 database (for example `arinx-db`). An R2 bucket is **optional** — ARINX stores uploads in D1 when R2 is not bound.
-2. Apply all migrations to the D1 database in filename order: `0001_initial.sql`, `0002_admin_role.sql`, and `0003_media_and_imports.sql`. For example, with Wrangler authenticated: `for f in migrations/*.sql; do npx wrangler d1 execute arinx-db --remote --file="$f"; done`. Apply them to a separate preview database as well if you use one. **Do not use the old PostgreSQL schema in `src/db` for this deployment.**
+2. Apply all migrations to the D1 database in filename order: `0001_initial.sql`, `0002_admin_role.sql`, `0003_media_and_imports.sql`, and `0004_suspensions_and_ai.sql`. For example, with Wrangler authenticated: `for f in migrations/*.sql; do npx wrangler d1 execute arinx-db --remote --file="$f"; done`. Apply them to a separate preview database as well if you use one. **Do not use the old PostgreSQL schema in `src/db` for this deployment.**
 3. Connect this repository to Cloudflare Pages. Set the framework preset to **None**, build command to `npm run build`, and build output directory to `dist`. Use Node.js 20 or newer (set `NODE_VERSION` to `20` if needed). Pages automatically builds the `functions/` directory as Pages Functions.
 4. In the Pages project's **Settings → Bindings**, add the D1 database binding named `DB` for both production and preview environments as appropriate. An optional R2 binding named `MEDIA` enables larger uploads (50 MB) and is used automatically when present. Redeploy after changing bindings. No secrets or API tokens are needed in the repository.
 5. Visit your Pages URL. The sample catalog can be browsed without bindings, but accounts, uploads, likes, comments and subscriptions require the D1 binding and initialized database. Wikimedia media and external imports are hosted elsewhere, so their availability depends on those providers.
@@ -20,6 +22,19 @@ This is **not a 1:1 functional equivalent of YouTube**. In particular it does no
 - **R2 (optional):** if the `MEDIA` binding exists, uploads are written to R2 instead and the limit becomes 50 MB. Existing D1-stored videos keep working. `/api/health` reports `storage` (`"d1"` or `"r2"`) and `uploadLimitMB` for the frontend.
 - **External links:** `POST /api/videos` accepts a URL and stores metadata only. YouTube and Vimeo are fetched through oEmbed for title/thumbnail and play in a privacy-friendly iframe; Internet Archive uses its embed player; direct MP4/WebM/MOV URLs play through a redirect to the source. Duplicate URLs are rejected. The source host must allow embedding/playback in a browser.
 - There is no transcoding: upload a browser-compatible MP4 (H.264/AAC) or WebM for the widest support. D1 storage counts toward the database quota (5 GB free), so keep uploads small and moderate.
+
+## Arinx AI (keyless)
+
+- `POST /api/arinx-ai` accepts `{prompt, code, title, category, durationSec}`. It calls Kilo Gateway's OpenAI-compatible chat endpoint with the keyless auto-router **`kilo-auto/free`** (no API key; free tier is IP-rate-limited, roughly 200 requests/hour) and asks for a JSON scene description plus a self-contained HTML/CSS animation.
+- Scripts and event handlers are stripped from generated HTML, which is stored in `ai_artifacts` and served from `GET /api/artifact/:id` with a strict CSP inside a sandboxed iframe. A matching video row (`provider: "arinx-ai"`) is created, so AI scenes appear in the feed, Shorts, search and the player like any other video.
+- Anonymous creations are attributed to a built-in `ARINX AI` system account. Signed-in creators keep their own name and role badge.
+
+## Roles and moderation
+
+- **Owner:** full owner panel — hire/demote admins, temporarily suspend any non-owner, restore suspended accounts, and permanently delete accounts, videos or comments.
+- **Admin:** can view the console and **temporarily suspend or restore regular `user` accounts only**. Admins cannot delete anything, change roles, or manage other admins/the owner.
+- Suspensions store `suspended` and `suspended_until` on `users`. Suspending ends all sessions and blocks login with an explanatory message; expired suspensions are cleared automatically on the next request. The owner cannot be suspended or deleted, and nobody can manage their own account.
+- Admin accounts display a blue tick before their name; the owner displays a blue crown.
 
 ## Troubleshooting: "The platform database is not configured"
 
@@ -68,7 +83,7 @@ Vite alone serves the frontend and the sample catalog; it does **not** run Pages
 
 ## Repository structure
 
-- `web/`: Pages frontend (app shell, reusable components, overlays, pages, player, helpers and the licensed sample catalog), built by Vite.
+- `web/`: Pages frontend (app shell, YouTube-style feed, reusable components, overlays, pages, player, Arinx AI studio and helpers), built by Vite. `web/catalog.json` is intentionally empty because seeded videos were removed.
 - `functions/api/`: Pages Functions API, using the `DB` binding and an optional `MEDIA` (R2) binding. Includes chunked media serving, external link imports and role-gated `admin/*` moderation endpoints.
 - `public/admin.html`: self-contained admin console (served at `/admin`).
 - `migrations/`: D1 schema, applied in filename order.

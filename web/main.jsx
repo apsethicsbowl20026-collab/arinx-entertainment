@@ -1,14 +1,16 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  Bookmark, Clapperboard, Command, Compass, History, LayoutDashboard, LogOut, Moon, Plus,
-  Search, Shield, Sun, UploadCloud, UserRound, Video
+  Bookmark, Clapperboard, Command, Compass, LayoutDashboard, LogOut, Moon, Plus,
+  Search, Shield, Sparkles, Sun, UploadCloud, UserRound
 } from 'lucide-react';
 import catalog from './catalog.json';
 import {api, cx, mergeVideos, post, read, write} from './lib.js';
-import {Avatar, Logo, Toasts} from './components.jsx';
+import {Avatar, Logo, RoleBadge, Toasts} from './components.jsx';
 import {AuthModal, CommandPalette, UploadModal} from './overlays.jsx';
-import {Home, Shorts, Library, SearchPage} from './pages.jsx';
+import {Library, SearchPage, Shorts} from './pages.jsx';
+import {YouTubeHome} from './ytHome.jsx';
+import {ArinxAI} from './ai.jsx';
 import {Watch} from './watch.jsx';
 import './style.css';
 
@@ -17,7 +19,7 @@ const readRoute = () => {
   const id = params.get('v');
   if (id) return {page: 'watch', id};
   const page = params.get('page');
-  if (['shorts', 'library', 'search'].includes(page)) return {page, q: params.get('q') || '', tab: params.get('tab') || ''};
+  if (['shorts', 'library', 'search', 'ai'].includes(page)) return {page, q: params.get('q') || '', tab: params.get('tab') || ''};
   return {page: 'home'};
 };
 const toQuery = route => {
@@ -183,6 +185,7 @@ function App() {
   const isAdmin = user && ['admin', 'owner'].includes(user.role);
   const actions = useMemo(() => {
     const list = [
+      {id: 'ai', label: 'Arinx AI — turn code into video', hint: 'Keyless · anyone can create', icon: Sparkles, run: () => go({page: 'ai'})},
       {id: 'publish', label: 'Publish a video', hint: 'Upload a file or link a source', icon: UploadCloud, run: () => (user ? setUploadOpen(true) : setAuthOpen(true))},
       {id: 'theme', label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, hint: 'Appearance', icon: theme === 'dark' ? Sun : Moon, run: () => setTheme(value => (value === 'dark' ? 'light' : 'dark'))},
       {id: 'library', label: 'Open your library', hint: 'History, saved and likes', icon: Bookmark, run: () => go({page: 'library'})}
@@ -196,6 +199,7 @@ function App() {
   const watchVideo = route.page === 'watch' ? videos.find(video => video.id === route.id) : null;
   const navItems = [
     {page: 'home', label: 'Discover', icon: Compass},
+    {page: 'ai', label: 'Arinx AI', icon: Sparkles},
     {page: 'shorts', label: 'Shorts', icon: Clapperboard},
     {page: 'search', label: 'Search', icon: Search},
     {page: 'library', label: 'Library', icon: Bookmark}
@@ -235,6 +239,7 @@ function App() {
             <button type="button" className="key-btn" onClick={() => setPaletteOpen(true)} aria-label="Open command palette"><Command size={13} />K</button>
           </form>
           <div className="topbar-actions">
+            <button className="icon-btn ghost ai-btn" onClick={() => go({page: 'ai'})} aria-label="Arinx AI" title="Arinx AI"><Sparkles size={18} /></button>
             <button className="icon-btn ghost" onClick={() => setPaletteOpen(true)} aria-label="Command palette"><Command size={18} /></button>
             <button className="btn btn-primary publish-btn" onClick={() => (user ? setUploadOpen(true) : setAuthOpen(true))}><UploadCloud size={16} /><span>Publish</span></button>
             {user ? (
@@ -242,7 +247,7 @@ function App() {
                 <button className="avatar-btn" onClick={() => setMenuOpen(value => !value)} aria-label="Account menu"><Avatar name={user.name} size={36} /></button>
                 {menuOpen && (
                   <div className="user-pop glass">
-                    <div className="user-pop-head"><Avatar name={user.name} size={40} /><div><b>{user.name}</b><small>{user.role} account</small></div></div>
+                    <div className="user-pop-head"><Avatar name={user.name} size={40} /><div><b>{user.name} <RoleBadge role={user.role} /></b><small>{user.role} account</small></div></div>
                     {isAdmin && <a className="user-pop-item" href="/admin"><LayoutDashboard size={16} />Admin console</a>}
                     <button className="user-pop-item" onClick={() => { setMenuOpen(false); setUploadOpen(true); }}><UploadCloud size={16} />Publish a video</button>
                     <button className="user-pop-item" onClick={() => { setMenuOpen(false); go({page: 'library'}); }}><Bookmark size={16} />Your library</button>
@@ -257,7 +262,8 @@ function App() {
         </header>
 
         <main className="stage">
-          {route.page === 'home' && <Home videos={videos} progress={progress} saved={saved} onOpen={openVideo} onNavigate={go} onUpload={() => (user ? setUploadOpen(true) : setAuthOpen(true))} user={user} maxMB={maxMB} onToggleSave={toggleSave} notify={notify} />}
+          {route.page === 'home' && <YouTubeHome videos={videos} progress={progress} saved={saved} onOpen={openVideo} onNavigate={go} onUpload={() => (user ? setUploadOpen(true) : setAuthOpen(true))} user={user} maxMB={maxMB} />}
+          {route.page === 'ai' && <ArinxAI onOpen={openVideo} onCreated={loadVideos} notify={notify} user={user} />}
           {route.page === 'watch' && <Watch video={watchVideo} videos={videos} user={user} liked={likedList.includes(route.id)} saved={saved.includes(route.id)} progress={progress} onProgress={saveProgress} onToggleSave={toggleSave} onToggleLike={toggleLikeLocal} onNavigate={go} onAuth={() => setAuthOpen(true)} notify={notify} cinema={cinema} setCinema={setCinema} />}
           {route.page === 'shorts' && <Shorts videos={videos} saved={saved} onOpen={openVideo} onToggleSave={toggleSave} onLike={video => { if (!user) setAuthOpen(true); else notify('Open the video to leave a like'); }} />}
           {route.page === 'library' && <Library videos={videos} user={user} progress={progress} saved={saved} history={historyList} liked={likedList} onOpen={openVideo} onUpload={() => (user ? setUploadOpen(true) : setAuthOpen(true))} onNeedAuth={() => setAuthOpen(true)} initialTab={route.tab} onNavigate={go} />}
@@ -280,7 +286,7 @@ function App() {
       <nav className="bottom-nav glass" aria-label="Mobile">
         <button className={cx(route.page === 'home' && 'active')} onClick={() => go({page: 'home'})}><Compass size={20} /><span>Discover</span></button>
         <button className={cx(route.page === 'shorts' && 'active')} onClick={() => go({page: 'shorts'})}><Clapperboard size={20} /><span>Shorts</span></button>
-        <button className="compose" onClick={() => (user ? setUploadOpen(true) : setAuthOpen(true))} aria-label="Publish"><Plus size={22} /></button>
+        <button className={cx(route.page === 'ai' && 'active')} onClick={() => go({page: 'ai'})} aria-label="Arinx AI"><Sparkles size={20} /><span>AI</span></button>
         <button className={cx(route.page === 'library' && 'active')} onClick={() => go({page: 'library'})}><Bookmark size={20} /><span>Library</span></button>
         <button className={cx(route.page === 'search' && 'active')} onClick={() => go({page: 'search'})}><Search size={20} /><span>Search</span></button>
       </nav>

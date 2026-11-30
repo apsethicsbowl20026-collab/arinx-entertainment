@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
-  Bookmark, Check, ChevronLeft, ChevronRight, Clock3, Play, Share2, Sparkles, X
+  Bookmark, Check, ChevronLeft, ChevronRight, Clock3, Play, Share2, Sparkles, X,
+  BadgeCheck, Crown
 } from 'lucide-react';
 import {CATEGORIES, avatarGradient, clamp, fmtCount, fmtDuration, providerLabel, thumbGradient, timeAgo, initials, cx} from './lib.js';
 
@@ -11,6 +12,12 @@ export function Logo({word = true, small = false}) {
       {word && <span className="logo-word">ARINX<span className="logo-dot">.</span></span>}
     </span>
   );
+}
+
+export function RoleBadge({role}) {
+  if (role === 'owner') return <span className="role-mark owner" title="Owner" aria-label="Owner"><Crown size={13} fill="currentColor" /></span>;
+  if (role === 'admin') return <span className="role-mark admin" title="Verified admin" aria-label="Verified admin"><BadgeCheck size={13} fill="currentColor" /></span>;
+  return null;
 }
 
 export function Avatar({name, size = 36, className = ''}) {
@@ -51,7 +58,7 @@ export function VideoCard({video, onOpen, index = 0, progress = 0, dense = false
         <Avatar name={video.author || 'ARINX'} size={34} />
         <div className="card-copy">
           <h3><button onClick={() => onOpen(video)}>{video.title}</button></h3>
-          <p className="card-author">{video.author || 'ARINX creator'}</p>
+          <p className="card-author">{video.author || 'ARINX creator'} <RoleBadge role={video.authorRole} /></p>
           <p className="card-meta">{video.category}<span aria-hidden="true"> · </span>{video.createdAt ? timeAgo(video.createdAt) : (video.license || 'Open licensed')}</p>
         </div>
       </div>
@@ -175,7 +182,7 @@ export function VideoRow({video, onOpen, meta}) {
       <Thumb video={video} className="video-row-thumb" />
       <span className="video-row-copy">
         <b>{video.title}</b>
-        <small>{video.author || 'ARINX'}</small>
+        <small>{video.author || 'ARINX'} <RoleBadge role={video.authorRole} /></small>
         <small className="muted">{meta || `${video.category} · ${video.createdAt ? timeAgo(video.createdAt) : video.license}`}</small>
       </span>
       <ChevronRight size={17} className="video-row-arrow" />
