@@ -8,7 +8,14 @@ import {CATEGORIES, avatarGradient, clamp, fmtCount, fmtDuration, providerLabel,
 export function Logo({word = true, small = false}) {
   return (
     <span className={cx('logo', small && 'logo-sm')}>
-      <span className="logo-mark" aria-hidden="true"><i /><b>A</b></span>
+      <span className="logo-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" role="img" aria-hidden="true">
+          <path d="M24 7 39 39h-8.2l-2.3-5.4h-9L17.2 39H9L24 7Z" fill="#fff" />
+          <path d="M21.4 28.6h5.4L24.1 22l-2.7 6.6Z" fill="#0b5ed7" />
+          <path d="M30.5 12.5 38 39h-4.6L27 16.8l3.5-4.3Z" fill="#39d8ff" opacity=".9" />
+        </svg>
+        <i />
+      </span>
       {word && <span className="logo-word">ARINX<span className="logo-dot">.</span></span>}
     </span>
   );

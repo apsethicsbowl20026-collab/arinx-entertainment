@@ -80,7 +80,7 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="/">ARINX<small>ADMIN CONSOLE</small></a>
+  <a class="brand" href="/">ARINX<small id="brand-panel">CONTROL PANEL</small></a>
   <nav><span id="whoami"></span><a href="/">← Back to ARINX</a><a href="#" id="logout" hidden>Sign out</a></nav>
 </header>
 
@@ -93,7 +93,7 @@
 <main id="app" hidden>
   <section class="owner-panel" id="owner-panel" hidden>
     <h2>Owner panel</h2>
-    <p>Full control: hire admins, suspend or restore any member, and permanently delete accounts, videos or comments. Admin accounts can only temporarily suspend regular members.</p>
+    <p>Full control: hire admins, suspend any member for 24 hours, a week, a month, a year or until restored, permanently delete accounts/videos/comments, and restore anything. Admins can only temporarily suspend regular members and temporarily take down videos — they cannot delete or change roles.</p>
   </section>
   <h1>Site overview</h1>
   <div class="cards" id="counts"></div>
@@ -101,11 +101,14 @@
   <h2>Members</h2>
   <div class="row-actions" style="margin-bottom:10px">
     <input id="user-search" type="search" placeholder="Search by name or email…" autocomplete="off"/>
-    <select id="suspend-duration" aria-label="Suspension length">
-      <option value="60">Suspend for 1 hour</option>
-      <option value="1440" selected>Suspend for 1 day</option>
-      <option value="10080">Suspend for 7 days</option>
-      <option value="43200">Suspend for 30 days</option>
+    <select id="suspend-duration" aria-label="Moderation length">
+      <option value="1h">1 hour</option>
+      <option value="24h" selected>24 hours</option>
+      <option value="7d">1 week</option>
+      <option value="30d">1 month</option>
+      <option value="90d" data-owner-only>3 months</option>
+      <option value="365d" data-owner-only>1 year</option>
+      <option value="forever" data-owner-only>Until I restore it</option>
     </select>
   </div>
   <table>
@@ -149,7 +152,7 @@ let me = null;
 async function loadOverview() {
   const d = await api('admin/overview');
   $('#counts').innerHTML = [
-    ['users','Users'],['suspended','Suspended'],['videos','Videos'],['aiVideos','AI scenes'],['comments','Comments'],['subscriptions','Subscriptions']
+    ['users','Users'],['suspended','Suspended'],['videos','Videos'],['takenDown','Taken down'],['aiVideos','AI scenes'],['comments','Comments'],['subscriptions','Subscriptions']
   ].map(([k, label]) => `<div class="card"><b>${esc(d.counts[k] ?? 0)}</b><span>${label}</span></div>`).join('');
 }
 
@@ -177,9 +180,14 @@ async function loadUsers(q = '') {
 async function loadVideos() {
   const d = await api('admin/videos');
   const owner = me.role === 'owner';
-  $('#video-rows').innerHTML = d.videos.map(v =>
-    `<tr><td>${esc(v.title)}</td><td>${nameWithMark(v.name, v.role)}<br><span class="muted">${esc(v.email)}</span></td><td>${esc(v.category)}</td><td>${fmtDate(v.createdAt)}</td><td>${owner ? `<button class="danger" data-del-video="${esc(v.id)}">Delete</button>` : '<span class="muted">—</span>'}</td></tr>`
-  ).join('') || '<tr><td colspan="5" class="muted">No uploads yet.</td></tr>';
+  $('#video-rows').innerHTML = d.videos.map(v => {
+    const down = !!(v.takenDown && (!v.takenDownUntil || v.takenDownUntil > Date.now()));
+    const state = down ? `<br><span class="status suspended">Taken down${v.takenDownUntil ? ' · ' + fmtDate(v.takenDownUntil) : ' · until restored'}</span>` : '';
+    const restoreBtn = down ? `<button data-restore-video="${esc(v.id)}">Restore</button>` : '';
+    const takeBtn = !down ? `<button data-takedown="${esc(v.id)}">Take down</button>` : '';
+    const deleteBtn = owner ? `<button class="danger" data-del-video="${esc(v.id)}">Delete</button>` : '';
+    return `<tr><td>${esc(v.title)}${state}</td><td>${nameWithMark(v.name, v.role)}<br><span class="muted">${esc(v.email)}</span></td><td>${esc(v.category)}</td><td>${fmtDate(v.createdAt)}</td><td><div class="row-actions">${takeBtn}${restoreBtn}${deleteBtn}</div></td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="muted">No uploads yet.</td></tr>';
 }
 
 async function loadComments() {
@@ -205,14 +213,23 @@ document.addEventListener('click', async event => {
       await api(`admin/users/${t.dataset.delete}`, {method:'DELETE'});
       toast('Account deleted.');
     } else if (t.dataset.suspend) {
-      const minutes = Number($('#suspend-duration').value) || 1440;
-      const label = minutes >= 1440 ? Math.round(minutes / 1440) + ' day(s)' : minutes + ' minutes';
+      const duration = $('#suspend-duration').value || '24h';
+      const label = $('#suspend-duration').selectedOptions[0]?.textContent || duration;
       if (!confirm(`Suspend this account for ${label}? All of their sessions will end immediately.`)) return;
-      await api(`admin/users/${t.dataset.suspend}/suspend`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({minutes})});
-      toast('Account suspended temporarily.');
+      await api(`admin/users/${t.dataset.suspend}/suspend`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({duration})});
+      toast('Account suspended.');
     } else if (t.dataset.restore) {
       await api(`admin/users/${t.dataset.restore}/restore`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
       toast('Account restored — they can sign in again.');
+    } else if (t.dataset.takedown) {
+      const duration = $('#suspend-duration').value || '24h';
+      const label = $('#suspend-duration').selectedOptions[0]?.textContent || duration;
+      if (!confirm(`Take this video down for ${label}? It will disappear from the public feed until restored or the period ends.`)) return;
+      await api(`admin/videos/${t.dataset.takedown}/takedown`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({duration})});
+      toast('Video taken down temporarily.');
+    } else if (t.dataset.restoreVideo) {
+      await api(`admin/videos/${t.dataset.restoreVideo}/restore`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      toast('Video restored to the feed.');
     } else if (t.dataset.delVideo) {
       if (!confirm('Delete this video permanently?')) return;
       await api(`admin/videos/${t.dataset.delVideo}`, {method:'DELETE'});
@@ -244,10 +261,13 @@ $('#logout').addEventListener('click', async e => {
       return;
     }
     me = user;
+    const owner = user.role === 'owner' || user.panel === 'owner';
+    $('#brand-panel').textContent = owner ? 'OWNER PANEL' : 'ADMIN TOOLS';
     $('#whoami').innerHTML = `${nameWithMark(user.name, user.role)} · ${esc(user.role)}`;
     $('#logout').hidden = false;
     $('#app').hidden = false;
-    $('#owner-panel').hidden = user.role !== 'owner';
+    $('#owner-panel').hidden = !owner;
+    document.querySelectorAll('#suspend-duration option[data-owner-only]').forEach(option => { option.disabled = !owner; });
     await refresh();
   } catch (err) {
     $('#gate-msg').textContent = 'Could not reach the platform: ' + err.message;

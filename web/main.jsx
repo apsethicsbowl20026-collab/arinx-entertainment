@@ -182,7 +182,10 @@ function App() {
     go({page: 'search', q: searchDraft.trim()});
   };
 
-  const isAdmin = user && ['admin', 'owner'].includes(user.role);
+  const isOwner = user && (user.role === 'owner' || user.panel === 'owner');
+  const isAdmin = user && ['admin', 'owner'].includes(user.role || user.panel);
+  const panelLabel = isOwner ? 'Owner panel' : 'Admin tools';
+  const panelHint = isOwner ? 'Full owner control' : 'Temporary moderation only';
   const actions = useMemo(() => {
     const list = [
       {id: 'ai', label: 'Arinx AI — turn code into video', hint: 'Keyless · anyone can create', icon: Sparkles, run: () => go({page: 'ai'})},
@@ -192,9 +195,9 @@ function App() {
     ];
     if (user) list.push({id: 'signout', label: `Sign out of ${user.name}`, hint: 'Account', icon: LogOut, run: logout});
     else list.push({id: 'signin', label: 'Sign in or create an account', hint: 'Account', icon: UserRound, run: () => setAuthOpen(true)});
-    if (isAdmin) list.push({id: 'admin', label: 'Open admin console', hint: 'Owner tools', icon: LayoutDashboard, run: () => { location.href = '/admin'; }});
+    if (isAdmin) list.push({id: 'admin', label: isOwner ? 'Open owner panel' : 'Open admin tools', hint: panelHint, icon: LayoutDashboard, run: () => { location.href = '/admin'; }});
     return list;
-  }, [user, theme, isAdmin, go]);
+  }, [user, theme, isAdmin, isOwner, go]);
 
   const watchVideo = route.page === 'watch' ? videos.find(video => video.id === route.id) : null;
   const navItems = [
@@ -217,7 +220,7 @@ function App() {
             </button>
           ))}
           <button className="rail-btn" onClick={() => (user ? setUploadOpen(true) : setAuthOpen(true))}><Plus size={20} /><span>Publish</span></button>
-          {isAdmin && <a className="rail-btn" href="/admin"><Shield size={20} /><span>Admin</span></a>}
+          {isAdmin && <a className={cx('rail-btn', isOwner && 'owner-link')} href="/admin"><Shield size={20} /><span>{isOwner ? 'Owner panel' : 'Admin tools'}</span></a>}
         </nav>
         <div className="rail-bottom">
           <button className="rail-btn" onClick={() => setPaletteOpen(true)}><Command size={20} /><span>Jump</span></button>
@@ -248,7 +251,7 @@ function App() {
                 {menuOpen && (
                   <div className="user-pop glass">
                     <div className="user-pop-head"><Avatar name={user.name} size={40} /><div><b>{user.name} <RoleBadge role={user.role} /></b><small>{user.role} account</small></div></div>
-                    {isAdmin && <a className="user-pop-item" href="/admin"><LayoutDashboard size={16} />Admin console</a>}
+                    {isAdmin && <a className="user-pop-item" href="/admin"><LayoutDashboard size={16} />{panelLabel}</a>}
                     <button className="user-pop-item" onClick={() => { setMenuOpen(false); setUploadOpen(true); }}><UploadCloud size={16} />Publish a video</button>
                     <button className="user-pop-item" onClick={() => { setMenuOpen(false); go({page: 'library'}); }}><Bookmark size={16} />Your library</button>
                     <button className="user-pop-item danger" onClick={logout}><LogOut size={16} />Sign out</button>

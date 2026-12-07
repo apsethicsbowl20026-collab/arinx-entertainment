@@ -11,7 +11,7 @@ This is **not a 1:1 functional equivalent of YouTube**. In particular it does no
 ## Deploy with Cloudflare Pages
 
 1. In Cloudflare, create a D1 database (for example `arinx-db`). An R2 bucket is **optional** — ARINX stores uploads in D1 when R2 is not bound.
-2. Apply all migrations to the D1 database in filename order: `0001_initial.sql`, `0002_admin_role.sql`, `0003_media_and_imports.sql`, and `0004_suspensions_and_ai.sql`. For example, with Wrangler authenticated: `for f in migrations/*.sql; do npx wrangler d1 execute arinx-db --remote --file="$f"; done`. Apply them to a separate preview database as well if you use one. **Do not use the old PostgreSQL schema in `src/db` for this deployment.**
+2. Apply all migrations to the D1 database in filename order: `0001_initial.sql`, `0002_admin_role.sql`, `0003_media_and_imports.sql`, `0004_suspensions_and_ai.sql`, and `0005_video_takedowns.sql`. For example, with Wrangler authenticated: `for f in migrations/*.sql; do npx wrangler d1 execute arinx-db --remote --file="$f"; done`. Apply them to a separate preview database as well if you use one. **Do not use the old PostgreSQL schema in `src/db` for this deployment.**
 3. Connect this repository to Cloudflare Pages. Set the framework preset to **None**, build command to `npm run build`, and build output directory to `dist`. Use Node.js 20 or newer (set `NODE_VERSION` to `20` if needed). Pages automatically builds the `functions/` directory as Pages Functions.
 4. In the Pages project's **Settings → Bindings**, add the D1 database binding named `DB` for both production and preview environments as appropriate. An optional R2 binding named `MEDIA` enables larger uploads (50 MB) and is used automatically when present. Redeploy after changing bindings. No secrets or API tokens are needed in the repository.
 5. Visit your Pages URL. The sample catalog can be browsed without bindings, but accounts, uploads, likes, comments and subscriptions require the D1 binding and initialized database. Wikimedia media and external imports are hosted elsewhere, so their availability depends on those providers.
@@ -27,13 +27,14 @@ This is **not a 1:1 functional equivalent of YouTube**. In particular it does no
 
 - `POST /api/arinx-ai` accepts `{prompt, code, title, category, durationSec}`. It calls Kilo Gateway's OpenAI-compatible chat endpoint with the keyless auto-router **`kilo-auto/free`** (no API key; free tier is IP-rate-limited, roughly 200 requests/hour) and asks for a JSON scene description plus a self-contained HTML/CSS animation.
 - Scripts and event handlers are stripped from generated HTML, which is stored in `ai_artifacts` and served from `GET /api/artifact/:id` with a strict CSP inside a sandboxed iframe. A matching video row (`provider: "arinx-ai"`) is created, so AI scenes appear in the feed, Shorts, search and the player like any other video.
+- `POST /api/arinx-ai/stream` streams Kilo's tokens live to the studio (NDJSON `status`/`delta`/`done` events) and then stores the finished scene. The system prompt is deliberately tiny — “reply only with one complete HTML file” — and the server sanitizes scripts/handlers and serves the artifact with a strict CSP. A non-streaming `POST /api/arinx-ai` remains for clients that prefer a single response.
 - Anonymous creations are attributed to a built-in `ARINX AI` system account. Signed-in creators keep their own name and role badge.
 
 ## Roles and moderation
 
-- **Owner:** full owner panel — hire/demote admins, temporarily suspend any non-owner, restore suspended accounts, and permanently delete accounts, videos or comments.
-- **Admin:** can view the console and **temporarily suspend or restore regular `user` accounts only**. Admins cannot delete anything, change roles, or manage other admins/the owner.
-- Suspensions store `suspended` and `suspended_until` on `users`. Suspending ends all sessions and blocks login with an explanatory message; expired suspensions are cleared automatically on the next request. The owner cannot be suspended or deleted, and nobody can manage their own account.
+- **Owner:** full owner panel — hire/demote admins, suspend any non-owner for a preset (1 hour to 1 year, 5 years, or until restored), restore accounts, temporarily take down/restore videos, and permanently delete accounts, videos or comments.
+- **Admin:** can view the console, **temporarily suspend or restore regular `user` accounts (up to 30 days)**, and **temporarily take down/restore videos (up to 30 days)**. Admins cannot delete anything, change roles, suspend for a year/indefinitely, or manage other admins/the owner.
+- Suspensions store `suspended` and `suspended_until` on `users` (`0` = until restored). Suspending ends all sessions and blocks login with an explanatory message; expired suspensions are cleared automatically on the next request. Video takedowns similarly hide a video from the public feed/media endpoints until restored or expired. The owner cannot be suspended or deleted, and nobody can manage their own account.
 - Admin accounts display a blue tick before their name; the owner displays a blue crown.
 
 ## Troubleshooting: "The platform database is not configured"

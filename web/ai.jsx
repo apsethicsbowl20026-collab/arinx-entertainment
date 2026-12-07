@@ -27,18 +27,56 @@ export function ArinxAI({onOpen, onCreated, notify}) {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [liveText, setLiveText] = useState('');
+  const [liveStatus, setLiveStatus] = useState('');
   const update = key => event => setForm(current => ({...current, [key]: event.target.value}));
 
   const generate = async event => {
     event.preventDefault();
     if (!form.prompt.trim() && !form.code.trim()) { setError('Describe an idea or paste some code first.'); return; }
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setResult(null); setLiveText(''); setLiveStatus('Connecting to Kilo…');
     try {
-      const data = await api('arinx-ai', {method: 'POST', body: JSON.stringify(form)});
-      setResult(data);
+      const response = await fetch('/api/arinx-ai/stream', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(form)
+      });
+      if (!response.ok || !response.body) {
+        let message = `Arinx AI failed (${response.status}).`;
+        try { const data = await response.json(); message = data.error || message; } catch { /* ignore */ }
+        throw new Error(message);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let finished = null;
+      let streamed = '';
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, {stream: true});
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let payload;
+          try { payload = JSON.parse(line); } catch { continue; }
+          if (payload.type === 'status') setLiveStatus(payload.message || 'Working…');
+          else if (payload.type === 'delta') {
+            streamed += payload.text || '';
+            setLiveText(streamed.slice(-18000));
+            setLiveStatus('Live from Kilo · receiving scene…');
+          } else if (payload.type === 'done') finished = payload.video;
+          else if (payload.type === 'error') throw new Error(payload.message || 'Arinx AI failed while streaming.');
+        }
+      }
+      if (!finished) throw new Error('Kilo stopped before finishing the scene. Please try again.');
+      setResult(finished);
+      setLiveStatus('Scene ready — tap Open in player to watch.');
       notify('Arinx AI made your video');
-      if (onCreated) await onCreated(data);
-    } catch (err) { setError(err.message); }
+      if (onCreated) await onCreated(finished);
+    } catch (err) { setError(err.message); setLiveStatus(''); }
     finally { setBusy(false); }
   };
 
@@ -105,9 +143,16 @@ export function ArinxAI({onOpen, onCreated, notify}) {
 
         <section className="glass ai-preview">
           <header className="ai-section-head">
-            <span><Play size={15} />Preview</span>
+            <span><Play size={15} />{busy ? 'Live output from Kilo' : 'Preview'}</span>
             {result && <span className="ai-ready"><Check size={13} />Ready</span>}
           </header>
+          {(busy || liveText) && (
+            <div className="ai-live" aria-live="polite">
+              <div className="ai-live-bar"><span className="dot" /><b>{liveStatus || 'Live from Kilo…'}</b>{liveText && <span>{liveText.length.toLocaleString()} chars</span>}</div>
+              {busy && <div className="ai-progress"><i /></div>}
+              <pre>{liveText || 'Waiting for Kilo tokens…'}</pre>
+            </div>
+          )}
           {result ? (
             <>
               <div className="ai-frame-wrap">
