@@ -21,7 +21,7 @@ const D1_UPLOAD_LIMIT = 16 * 1024 * 1024;
 const CHUNK_SIZE = 512 * 1024;
 const AI_MODEL = 'kilo-auto/free';
 const KILO_ENDPOINT = 'https://api.kilo.ai/api/gateway/chat/completions';
-const AI_SYSTEM = `You are Arinx AI. Reply ONLY with one complete HTML file: no markdown, no JSON, no explanation. 16:9 stage, pure CSS/SVG animation, cinematic deep blue, motion for 20s+. Include <title>. No scripts, links, or external assets.`;
+const AI_SYSTEM = `You are Arinx AI. Reply ONLY with one finished HTML file (no markdown, no JSON, no explanation). 16:9 cinematic deep-blue scene: layered gradients, glow, particles/depth, smooth CSS motion for 20s+, elegant caption. No scripts or external assets. End with </html>.`;
 function extractHtmlDocument(text) {
   const cleaned = String(text || '').replace(/^```(?:html)?\s*/i, '').replace(/\s*```$/, '').trim();
   const start = cleaned.search(/<!doctype html|<html[\s>]/i);
@@ -58,21 +58,41 @@ async function fetchKiloText(code, prompt, model, stream) {
   if (!response.ok) throw new Error(`Arinx AI could not reach Kilo (${response.status}). Please try again in a moment.`);
   return response;
 }
+function isCompleteHtml(html) {
+  return /<\/html>/i.test(String(html || '')) && String(html || '').length >= 150;
+}
+function repairHtml(html) {
+  let out = String(html || '');
+  if (!out.includes('<')) return out;
+  if (/<svg[\s>]/i.test(out) && !/<\/svg>/i.test(out)) out += '</svg>';
+  if (!/<\/body>/i.test(out)) out += '</body>';
+  if (!/<\/html>/i.test(out)) out += '</html>';
+  return out;
+}
 async function generateArtifact(code, prompt, titleHint = '', model = AI_MODEL) {
-  const response = await fetchKiloText(code, prompt, model, false);
-  const data = await response.json();
-  const message = data.choices?.[0]?.message || {};
-  let text = String(message.content || '').trim();
-  if (!extractHtmlDocument(text)) text = String(message.reasoning || '');
-  const html = sanitizeArtifactHtml(extractHtmlDocument(text));
-  if (!html.includes('<')) throw new Error('Kilo did not return a video scene. Try again with a shorter prompt.');
-  return {
-    title: htmlTitle(html, titleHint),
-    description: CLEAN(prompt || code.slice(0, 160)).slice(0, 5000) || 'Made with ARINX AI from code.',
-    html,
-    model: String(data.model || model).slice(0, 80),
-    raw: text
-  };
+  let best = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetchKiloText(code, prompt, model, false);
+    const data = await response.json();
+    const message = data.choices?.[0]?.message || {};
+    let text = String(message.content || '').trim();
+    if (!extractHtmlDocument(text)) text = String(message.reasoning || '');
+    const candidate = sanitizeArtifactHtml(extractHtmlDocument(text));
+    const routed = String(data.model || model).slice(0, 80);
+    if (candidate.includes('<') && (!best || candidate.length > best.html.length)) {
+      best = {
+        title: htmlTitle(candidate, titleHint),
+        description: CLEAN(prompt || code.slice(0, 160)).slice(0, 5000) || 'Made with ARINX AI from code.',
+        html: candidate,
+        model: routed,
+        raw: text
+      };
+    }
+    if (isCompleteHtml(candidate)) return best;
+  }
+  if (!best) throw new Error('Kilo did not return a video scene. Try again with a shorter prompt.');
+  best.html = repairHtml(best.html);
+  return best;
 }
 async function createAiVideo(db, user, body, generated) {
   const category = CATEGORIES.includes(body.category) ? body.category : 'Technology';
@@ -625,21 +645,29 @@ export async function onRequest({request:req, env}) {
               accumulated = String(data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '');
               if (accumulated) send({type: 'delta', text: accumulated});
             }
-            if (!extractHtmlDocument(accumulated)) {
-              send({type: 'status', message: 'Kilo stream was short — generating the full scene…'});
+            let generated = null;
+            const streamedHtml = sanitizeArtifactHtml(extractHtmlDocument(accumulated));
+            if (isCompleteHtml(streamedHtml)) {
+              generated = {
+                title: htmlTitle(streamedHtml, titleHint),
+                description: CLEAN(prompt || code.slice(0, 160)).slice(0, 5000) || 'Made with ARINX AI from code.',
+                html: streamedHtml,
+                model: routedModel
+              };
+            } else {
+              send({type: 'status', message: 'Kilo stream was incomplete — generating the full scene…'});
               const fallback = await generateArtifact(code, prompt, titleHint, model);
               accumulated = fallback.raw || fallback.html;
               routedModel = fallback.model;
               send({type: 'delta', text: accumulated});
+              generated = {
+                title: fallback.title,
+                description: fallback.description,
+                html: repairHtml(fallback.html),
+                model: routedModel
+              };
             }
-            const html = sanitizeArtifactHtml(extractHtmlDocument(accumulated));
-            if (!html.includes('<')) throw new Error('Kilo did not return a video scene. Try again with a shorter prompt.');
-            const generated = {
-              title: htmlTitle(html, titleHint),
-              description: CLEAN(prompt || code.slice(0, 160)).slice(0, 5000) || 'Made with ARINX AI from code.',
-              html,
-              model: routedModel
-            };
+            if (!generated.html.includes('<')) throw new Error('Kilo did not return a video scene. Try again with a shorter prompt.');
             const video = await createAiVideo(db, user, {...body, code, prompt}, generated);
             send({type: 'done', video});
             controller.close();
