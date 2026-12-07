@@ -64,6 +64,7 @@ function isCompleteHtml(html) {
 function repairHtml(html) {
   let out = String(html || '');
   if (!out.includes('<')) return out;
+  out = out.replace(/<[^>]*$/, '');
   if (/<svg[\s>]/i.test(out) && !/<\/svg>/i.test(out)) out += '</svg>';
   if (!/<\/body>/i.test(out)) out += '</body>';
   if (!/<\/html>/i.test(out)) out += '</html>';
