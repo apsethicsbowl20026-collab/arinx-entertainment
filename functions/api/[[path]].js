@@ -52,8 +52,8 @@ async function fetchKiloText(code, prompt, model, stream) {
   const response = await fetch(KILO_ENDPOINT, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', ...(stream ? {Accept: 'text/event-stream'} : {})},
-    body: JSON.stringify({model, messages: [{role: 'system', content: AI_SYSTEM}, {role: 'user', content: kiloInstruction(code, prompt)}], max_tokens: 8000, temperature: 0.7, stream: !!stream}),
-    signal: AbortSignal.timeout(60000)
+    body: JSON.stringify({model, messages: [{role: 'system', content: AI_SYSTEM}, {role: 'user', content: kiloInstruction(code, prompt)}], max_tokens: 6000, temperature: 0.7, stream: !!stream}),
+    signal: AbortSignal.timeout(stream ? 240000 : 150000)
   });
   if (!response.ok) throw new Error(`Arinx AI could not reach Kilo (${response.status}). Please try again in a moment.`);
   return response;
