@@ -3,18 +3,35 @@ import {
   Bookmark, Check, ChevronLeft, ChevronRight, Clock3, Play, Share2, Sparkles, X,
   BadgeCheck, Crown
 } from 'lucide-react';
-import {CATEGORIES, avatarGradient, clamp, fmtCount, fmtDuration, providerLabel, thumbGradient, timeAgo, initials, cx} from './lib.js';
+import {CATEGORIES, OWNER_EMAIL, avatarGradient, clamp, cx, fmtCount, fmtDuration, isOwnerIdentity, providerLabel, thumbGradient, timeAgo, initials} from './lib.js';
 
 export function Logo({word = true, small = false}) {
   return (
     <span className={cx('logo', small && 'logo-sm')}>
       <span className="logo-mark" aria-hidden="true">
         <svg viewBox="0 0 48 48" role="img" aria-hidden="true">
-          <path d="M24 7 39 39h-8.2l-2.3-5.4h-9L17.2 39H9L24 7Z" fill="#fff" />
-          <path d="M21.4 28.6h5.4L24.1 22l-2.7 6.6Z" fill="#0b5ed7" />
-          <path d="M30.5 12.5 38 39h-4.6L27 16.8l3.5-4.3Z" fill="#39d8ff" opacity=".9" />
+          <defs>
+            <linearGradient id="arinx-mark-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#5aa2ff" />
+              <stop offset="0.5" stopColor="#1768e8" />
+              <stop offset="1" stopColor="#0b4bb8" />
+            </linearGradient>
+            <linearGradient id="arinx-mark-a" x1="0" y1="0" x2="0.8" y2="1">
+              <stop offset="0" stopColor="#ffffff" />
+              <stop offset="0.55" stopColor="#d9eeff" />
+              <stop offset="1" stopColor="#9dcaff" />
+            </linearGradient>
+            <linearGradient id="arinx-mark-cut" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#39d8ff" />
+              <stop offset="1" stopColor="#0b5ed7" />
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="46" height="46" rx="14" fill="url(#arinx-mark-bg)" />
+          <path d="M24 8 40.5 40h-8.1l-2.4-5.8h-11.6L16 40H7.5L24 8Z" fill="url(#arinx-mark-a)" />
+          <path d="M21 28.8h5.9L24 21.4l-3 7.4Z" fill="url(#arinx-mark-cut)" />
+          <path d="M31 12.5 40.5 40h-4.9L28.1 18.2 31 12.5Z" fill="#8fd8ff" opacity="0.65" />
+          <path d="M24 8 7.5 40H12L24 13.6 36 40h4.5L24 8Z" fill="#ffffff" opacity="0.12" />
         </svg>
-        <i />
       </span>
       {word && <span className="logo-word">ARINX<span className="logo-dot">.</span></span>}
     </span>
@@ -27,10 +44,12 @@ export function RoleBadge({role}) {
   return null;
 }
 
-export function Avatar({name, size = 36, className = ''}) {
+export function Avatar({name, size = 36, className = '', role = '', email = ''}) {
+  const owner = isOwnerIdentity(role, email);
   return (
-    <span className={cx('avatar', className)} style={{width: size, height: size, fontSize: Math.max(11, size * 0.34), backgroundImage: avatarGradient(name)}} aria-hidden="true">
+    <span className={cx('avatar', owner && 'avatar-owner', className)} style={{width: size, height: size, fontSize: Math.max(11, size * 0.34), backgroundImage: avatarGradient(name)}} aria-hidden={owner ? undefined : 'true'} aria-label={owner ? `${name} · owner` : undefined} title={owner ? 'Owner' : undefined}>
       {initials(name)}
+      {owner && <span className="avatar-crown" aria-hidden="true"><Crown size={Math.max(11, Math.round(size * 0.5))} fill="currentColor" /></span>}
     </span>
   );
 }
@@ -62,7 +81,7 @@ export function VideoCard({video, onOpen, index = 0, progress = 0, dense = false
         </Thumb>
       </button>
       <div className="card-body">
-        <Avatar name={video.author || 'ARINX'} size={34} />
+        <Avatar name={video.author || 'ARINX'} size={34} role={video.authorRole} email={video.authorEmail} />
         <div className="card-copy">
           <h3><button onClick={() => onOpen(video)}>{video.title}</button></h3>
           <p className="card-author">{video.author || 'ARINX creator'} <RoleBadge role={video.authorRole} /></p>

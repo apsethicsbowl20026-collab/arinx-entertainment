@@ -174,7 +174,7 @@ function ShortSlide({video, muted, onToggleMute, onOpen, saved, onToggleSave, on
         <button className="icon-btn glass tiny" onClick={onToggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
       </div>
       <div className="short-copy">
-        <div className="short-author"><Avatar name={video.author || 'ARINX'} size={34} /><div><b>{video.author || 'ARINX'}</b><small>{video.category}</small></div></div>
+        <div className="short-author"><Avatar name={video.author || 'ARINX'} size={34} role={video.authorRole} email={video.authorEmail} /><div><b>{video.author || 'ARINX'}</b><small>{video.category}</small></div></div>
         <h3>{video.title}</h3>
         <div className="short-meta">{video.durationSec ? `${fmtDuration(video.durationSec)} · ` : ''}{video.createdAt ? timeAgo(video.createdAt) : video.license}</div>
       </div>

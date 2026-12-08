@@ -1,4 +1,6 @@
 export const CATEGORIES = ['All', 'Entertainment', 'Animation', 'Movies', 'Science', 'Gaming', 'Music', 'Sports', 'Education', 'Technology', 'Coding'];
+export const OWNER_EMAIL = 'sujeetraut217@gmail.com';
+export const isOwnerIdentity = (role, email) => role === 'owner' || String(email || '').toLowerCase() === OWNER_EMAIL;
 
 export const CATEGORY_LOOK = {
   Entertainment: 'from #4d8dff to #8b5cf6',

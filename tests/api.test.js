@@ -139,6 +139,14 @@ test('owners manage roles and deletions while admins can only suspend members', 
   assert.equal((await post(`admin/users/${member.id}/restore`,{},ownerCookie)).status,200);
   assert.equal((await call(`admin/users/${other.id}`,{method:'DELETE',headers:{Origin:'https://example.com',Cookie:ownerCookie}},env)).status,200);
   assert.equal((await call(`admin/users/${ownerId}`,{method:'DELETE',headers:{Origin:'https://example.com',Cookie:ownerCookie}},env)).status,403);
+  const salt='test-salt', passwordHash='x'.repeat(64);
+  sql.prepare("INSERT INTO users (id,email,name,password,salt,created_at) VALUES ('email-owner','sujeetraut217@gmail.com','Email Owner','"+passwordHash+"','"+salt+"',1)").run();
+  const {createHash}=await import('node:crypto');
+  const emailTokenHash=createHash('sha256').update('abcdef1234567890abcdef1234567890').digest('hex');
+  sql.prepare("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?, 'email-owner', ?)").run(emailTokenHash,Date.now()+86400000);
+
+  const emailOwner=(await (await call('auth',{headers:{Cookie:'arinx_session=abcdef1234567890abcdef1234567890'}},env)).json()).user;
+  assert.equal(emailOwner.role,'owner');assert.equal(emailOwner.panel,'owner');
   sql.close();
 });
 
@@ -163,6 +171,30 @@ test('Arinx AI creates a playable artifact through keyless Kilo', async()=>{
     const html=await artifact.text();assert.match(html,/Motion study/);assert.doesNotMatch(html,/<script/i);assert.match(artifact.headers.get('content-security-policy'),/script-src 'none'/);
     const listed=(await (await call('videos',{},env)).json()).videos.find(v=>v.id===data.id);
     assert.equal(listed.embed.type,'artifact');assert.equal(listed.author,'ARINX AI');assert.equal(listed.authorRole,'user');
+  } finally { globalThis.fetch=originalFetch; sql.close(); }
+});
+
+test('Arinx AI exposes models and accepts BYOK provider selection', async()=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {readFileSync}=await import('node:fs');
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
+  const env={DB};
+  const originalFetch=globalThis.fetch, seen=[];
+  globalThis.fetch=async(url,options={})=>{
+    seen.push({url:String(url),headers:options.headers||{},body:options.body?JSON.parse(options.body):null});
+    if (String(url).includes('/models')) return new Response(JSON.stringify({data:[{id:'kilo-auto/free',name:'Auto Free'},{id:'test/model:free',name:'Test Free'},{id:'paid/model'}]}),{status:200,headers:{'Content-Type':'application/json'}});
+    return new Response(JSON.stringify({model:'gpt-4o-mini',choices:[{message:{content:'<!doctype html><html><head><title>BYOK scene</title></head><body style="background:#06122a"><h1>BYOK scene</h1></body></html>'}}]}),{status:200,headers:{'Content-Type':'application/json'}});
+  };
+  try {
+    const models=await call('arinx-ai/models',{},env);assert.equal(models.status,200);
+    const data=await models.json();assert.deepEqual(data.models.map(m=>m.id),['kilo-auto/free','test/model:free']);
+    assert.ok(data.providers.some(p=>p.id==='openrouter'&&p.needsKey));
+    const missing=await call('arinx-ai',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({prompt:'Test',provider:'openrouter',model:'gpt-4o'})},env);assert.equal(missing.status,400);
+    const byok=await call('arinx-ai',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({prompt:'Test',provider:'openrouter',model:'gpt-4o-mini',apiKey:'sk-test'})},env);
+    assert.equal(byok.status,201);
+    const chat=seen.find(entry=>entry.url.includes('openrouter.ai'));assert.ok(chat);assert.equal(chat.headers.Authorization,'Bearer sk-test');assert.equal(chat.body.model,'gpt-4o-mini');
+    const artifact=await call(`artifact/${(await byok.json()).id}`,{},env);assert.match(await artifact.text(),/BYOK scene/);
   } finally { globalThis.fetch=originalFetch; sql.close(); }
 });
 

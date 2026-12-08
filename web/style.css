@@ -280,22 +280,28 @@ html[data-theme=light] .rail-avatar .presence { border-color: #fff; }
 .logo-mark {
   position: relative; width: 38px; height: 38px; border-radius: 12px;
   display: inline-flex; align-items: center; justify-content: center;
-  background: linear-gradient(145deg, #2f7bff 0%, #0b5ed7 55%, #39d8ff 130%);
-  box-shadow: 0 8px 22px rgba(47, 123, 255, .42), inset 0 1px 0 rgba(255, 255, 255, .45), inset 0 -8px 16px rgba(0, 40, 110, .35);
+  background: linear-gradient(145deg, #5aa2ff 0%, #1768e8 52%, #0b4bb8 100%);
+  border: 1px solid rgba(255, 255, 255, .28);
   overflow: hidden;
 }
-.logo-mark svg { width: 28px; height: 28px; position: relative; z-index: 1; filter: drop-shadow(0 2px 6px rgba(0, 20, 60, .35)); }
-.logo-mark i { position: absolute; inset: -40% -10%; background: linear-gradient(60deg, transparent 40%, rgba(255, 255, 255, .45) 50%, transparent 60%); animation: shimmer 6s ease-in-out infinite; }
+.logo-mark svg { width: 30px; height: 30px; position: relative; z-index: 1; }
+.logo-mark i { display: none; }
 .logo-word { font-family: var(--font-display); font-weight: 700; font-size: 20px; letter-spacing: .08em; white-space: nowrap; }
 .logo-dot { color: var(--cyan); }
 .logo-sm .logo-mark { width: 26px; height: 26px; border-radius: 8px; }
 .logo-sm .logo-mark svg { width: 19px; height: 19px; }
 .avatar {
+  position: relative;
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   border-radius: 50%; color: #fff; font-weight: 700; letter-spacing: .02em;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22), 0 4px 14px rgba(0, 0, 0, .22);
   user-select: none;
 }
+.avatar-owner { outline: 2px solid rgba(77, 141, 255, .8); outline-offset: 2px; }
+.avatar-crown { position: absolute; top: -7px; left: -6px; z-index: 3; display: inline-flex; color: #4d9cff; line-height: 0; }
+html[data-theme=light] .avatar-crown { color: var(--blue); }
+.role-mark.owner { color: #4d9cff; }
+html[data-theme=light] .role-mark.owner { color: var(--blue); }
 
 .shell { margin-left: var(--rail-w); min-height: 100vh; display: flex; flex-direction: column; }
 .topbar {
@@ -888,6 +894,9 @@ html[data-theme=light] .palette { background: rgba(255, 255, 255, .97); box-shad
   .toast { font-size: 11.5px; }
 }
 
+.ai-provider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ai-key-field { grid-column: span 2; }
+@media (max-width: 640px) { .ai-provider-grid { grid-template-columns: 1fr; } .ai-key-field { grid-column: span 1; } }
 .ai-live { display: flex; flex-direction: column; gap: 10px; }
 .ai-live-bar { display: flex; align-items: center; gap: 9px; font-size: 11.5px; color: var(--muted); }
 .ai-live-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: #39d8ff; box-shadow: 0 0 12px #39d8ff; animation: pulse 1.2s ease-in-out infinite; flex: none; }
@@ -914,7 +923,7 @@ html[data-theme=light] .owner-link { color: var(--blue) !important; }
 
 .role-mark { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; margin-left: 3px; flex: none; }
 .role-mark svg { width: 13px; height: 13px; }
-.role-mark.owner { color: #4d9cff; filter: drop-shadow(0 0 6px rgba(77, 141, 255, .7)); }
+.role-mark.owner { color: #4d9cff; }
 .role-mark.admin { color: #5fb4ff; filter: drop-shadow(0 0 5px rgba(95, 180, 255, .55)); }
 .badge.provider.provider-arinx-ai { background: linear-gradient(135deg, #2f7bff, #39d8ff); border-color: transparent; color: #fff; }
 

@@ -288,7 +288,7 @@ export function Watch({video, videos, user, liked, saved, progress, onProgress, 
           <button className={cx('action-pill', cinema && 'active')} onClick={() => setCinema(value => !value)}>{cinema ? <Minimize2 size={16} /> : <Maximize2 size={16} />}Cinema</button>
         </div>
         <div className="creator-bar glass">
-          <Avatar name={video.author || 'ARINX'} size={46} />
+          <Avatar name={video.author || 'ARINX'} size={46} role={video.authorRole} email={video.authorEmail} />
           <div className="creator-copy">
             <b>{video.author || 'ARINX creator'} <RoleBadge role={video.authorRole} /></b>
             <small>{video.creatorId ? 'ARINX creator' : 'Wikimedia Commons'}{video.provider === 'external' ? ` · via ${providerLabel(video)}` : ''}</small>
@@ -312,7 +312,7 @@ export function Watch({video, videos, user, liked, saved, progress, onProgress, 
             <div><span className="eyebrow"><MessageCircle size={13} />Conversation</span><h2>{comments.length} comment{comments.length === 1 ? '' : 's'}</h2></div>
           </header>
           <form className="comment-form" onSubmit={submitComment}>
-            <Avatar name={user?.name || 'Guest'} size={38} />
+            <Avatar name={user?.name || 'Guest'} size={38} role={user?.role} email={user?.email} />
             <div className="comment-input">
               <input value={commentText} onChange={event => setCommentText(event.target.value)} placeholder={user ? 'Add to the conversation…' : 'Sign in to join the conversation'} maxLength={2000} aria-label="Write a comment" />
               <button className="btn btn-primary" disabled={posting || !commentText.trim()}>{posting ? 'Sending…' : 'Post'}<Send size={14} /></button>
@@ -322,7 +322,7 @@ export function Watch({video, videos, user, liked, saved, progress, onProgress, 
             <div className="comment-list">
               {comments.map(comment => (
                 <article className="comment" key={comment.id}>
-                  <Avatar name={comment.name} size={36} />
+                  <Avatar name={comment.name} size={36} role={comment.authorRole || comment.role} email={comment.email} />
                   <div>
                     <b>{comment.name} <RoleBadge role={comment.authorRole} /><small>{timeAgo(comment.createdAt)}</small></b>
                     <p>{comment.body}</p>

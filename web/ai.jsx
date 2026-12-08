@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {ArrowRight, Check, Code2, Copy, Loader2, Play, Sparkles, Wand2, Zap} from 'lucide-react';
 import {CATEGORIES, api, cx} from './lib.js';
 import {RoleBadge} from './components.jsx';
@@ -29,7 +29,22 @@ export function ArinxAI({onOpen, onCreated, notify}) {
   const [copied, setCopied] = useState(false);
   const [liveText, setLiveText] = useState('');
   const [liveStatus, setLiveStatus] = useState('');
+  const [models, setModels] = useState([{id: 'kilo-auto/free', name: 'Kilo Auto Free'}]);
+  const [providers, setProviders] = useState([{id: 'kilo', label: 'Kilo keyless', needsKey: false}]);
+  const [provider, setProvider] = useState('kilo');
+  const [model, setModel] = useState('kilo-auto/free');
+  const [apiKey, setApiKey] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
   const update = key => event => setForm(current => ({...current, [key]: event.target.value}));
+
+  useEffect(() => {
+    api('arinx-ai/models').then(data => {
+      setModels(data.models || []);
+      setProviders(data.providers || []);
+    }).catch(() => {});
+  }, []);
+
+  const activeProvider = providers.find(item => item.id === provider) || {label: provider, needsKey: false};
 
   const generate = async event => {
     event.preventDefault();
@@ -40,7 +55,7 @@ export function ArinxAI({onOpen, onCreated, notify}) {
         method: 'POST',
         credentials: 'include',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(form)
+        body: JSON.stringify({...form, provider, model, apiKey, baseUrl})
       });
       if (!response.ok || !response.body) {
         let message = `Arinx AI failed (${response.status}).`;
@@ -66,7 +81,7 @@ export function ArinxAI({onOpen, onCreated, notify}) {
           else if (payload.type === 'delta') {
             streamed += payload.text || '';
             setLiveText(streamed.slice(-18000));
-            setLiveStatus('Live from Kilo · receiving scene…');
+            setLiveStatus(`${activeProvider.label} connected · receiving scene…`);
           } else if (payload.type === 'done') finished = payload.video;
           else if (payload.type === 'error') throw new Error(payload.message || 'Arinx AI failed while streaming.');
         }
@@ -98,7 +113,7 @@ export function ArinxAI({onOpen, onCreated, notify}) {
           <h1>Turn code into motion.</h1>
           <p>Paste a snippet or describe an idea. Arinx AI writes an animated scene and ARINX plays it as a video — no API key, no bucket, no sign-in needed.</p>
         </div>
-        <div className="ai-badge glass"><Zap size={16} /><span><b>kilo-auto/free</b><small>keyless · anyone can create</small></span></div>
+        <div className="ai-badge glass"><Zap size={16} /><span><b>{activeProvider.label}</b><small>{activeProvider.needsKey ? 'bring your own key' : 'keyless · anyone can create'}</small></span></div>
       </header>
 
       <div className="ai-grid">
@@ -133,6 +148,44 @@ export function ArinxAI({onOpen, onCreated, notify}) {
             <span>Length: <b>{form.durationSec}s</b></span>
             <input type="range" min="10" max="120" step="5" value={form.durationSec} onChange={update('durationSec')} />
           </label>
+          <div className="ai-provider-grid">
+            <label className="field">
+              <span>AI provider</span>
+              <div className="field-control">
+                <select value={provider} onChange={event => {
+                  const next = event.target.value;
+                  setProvider(next);
+                  setModel(next === 'kilo' ? 'kilo-auto/free' : '');
+                }}>
+                  {providers.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+              </div>
+            </label>
+            <label className="field">
+              <span>Model</span>
+              <div className="field-control">
+                {provider === 'kilo' ? (
+                  <select value={model} onChange={event => setModel(event.target.value)}>
+                    {models.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                ) : (
+                  <input value={model} onChange={event => setModel(event.target.value)} placeholder="e.g. gpt-4o-mini, claude-sonnet-4" />
+                )}
+              </div>
+            </label>
+            {activeProvider.needsKey && (
+              <label className="field ai-key-field">
+                <span>Your API key <em>never stored — sent only for this request</em></span>
+                <div className="field-control"><input type="password" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder="sk-…" autoComplete="off" /></div>
+              </label>
+            )}
+            {provider === 'custom' && (
+              <label className="field ai-key-field">
+                <span>Custom OpenAI-compatible endpoint</span>
+                <div className="field-control"><input value={baseUrl} onChange={event => setBaseUrl(event.target.value)} placeholder="https://your-host/v1/chat/completions" /></div>
+              </label>
+            )}
+          </div>
           {error && <div className="form-error">{error}</div>}
           <button className="btn btn-primary btn-wide btn-lg" disabled={busy}>
             {busy ? <Loader2 size={18} className="spin" /> : <Wand2 size={18} />}

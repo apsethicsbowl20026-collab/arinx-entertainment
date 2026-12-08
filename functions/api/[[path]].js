@@ -21,6 +21,41 @@ const D1_UPLOAD_LIMIT = 16 * 1024 * 1024;
 const CHUNK_SIZE = 512 * 1024;
 const AI_MODEL = 'kilo-auto/free';
 const KILO_ENDPOINT = 'https://api.kilo.ai/api/gateway/chat/completions';
+const KILO_MODELS_ENDPOINT = 'https://api.kilo.ai/api/gateway/models';
+const AI_PROVIDERS = {
+  kilo: {label: 'Kilo keyless', endpoint: KILO_ENDPOINT, key: false, format: 'openai'},
+  openai: {label: 'OpenAI', endpoint: 'https://api.openai.com/v1/chat/completions', key: true, format: 'openai'},
+  openrouter: {label: 'OpenRouter', endpoint: 'https://openrouter.ai/api/v1/chat/completions', key: true, format: 'openai'},
+  groq: {label: 'Groq', endpoint: 'https://api.groq.com/openai/v1/chat/completions', key: true, format: 'openai'},
+  mistral: {label: 'Mistral', endpoint: 'https://api.mistral.ai/v1/chat/completions', key: true, format: 'openai'},
+  gemini: {label: 'Google Gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: true, format: 'openai'},
+  anthropic: {label: 'Anthropic', endpoint: 'https://api.anthropic.com/v1/messages', key: true, format: 'anthropic'},
+  custom: {label: 'Custom endpoint', endpoint: '', key: true, format: 'openai'}
+};
+const DEFAULT_MODELS = [
+  {id: 'kilo-auto/free', name: 'Kilo Auto Free'},
+  {id: 'nvidia/nemotron-3.5-super-vl:free', name: 'Nemotron 3.5 Super VL (free)'},
+  {id: 'z-ai/glm-5:free', name: 'GLM 5 (free)'},
+  {id: 'minimax/minimax-m2.1:free', name: 'MiniMax M2.1 (free)'}
+];
+function providerConfig(body = {}) {
+  const id = String(body.provider || 'kilo').slice(0, 30);
+  const base = AI_PROVIDERS[id] || AI_PROVIDERS.kilo;
+  const custom = String(body.baseUrl || body.endpoint || '').trim();
+  let endpoint = base.endpoint;
+  if (id === 'custom' && /^https:\/\/[^\s]{6,500}$/.test(custom)) endpoint = custom;
+  const key = String(body.apiKey || '').trim().slice(0, 400);
+  if (base.key && !key) return {error: `${base.label} needs an API key. Choose Kilo keyless or paste your key.`};
+  if (id === 'custom' && !endpoint) return {error: 'Enter a valid https:// endpoint for your custom provider.'};
+  const model = String(body.model || AI_MODEL).trim().slice(0, 120);
+  if (!model) return {error: 'Choose a model for this provider.'};
+  const headers = {'Content-Type': 'application/json'};
+  if (key) {
+    if (base.format === 'anthropic') { headers['x-api-key'] = key; headers['anthropic-version'] = '2023-06-01'; }
+    else headers.Authorization = `Bearer ${key}`;
+  }
+  return {id, label: base.label, endpoint, format: base.format, key, model, headers, keyless: !base.key};
+}
 const AI_SYSTEM = `You are Arinx AI. Reply ONLY with one finished HTML file (no markdown, no JSON, no explanation). 16:9 cinematic deep-blue scene: layered gradients, glow, particles/depth, smooth CSS motion for 20s+, elegant caption. No scripts or external assets. End with </html>.`;
 function extractHtmlDocument(text) {
   const cleaned = String(text || '').replace(/^```(?:html)?\s*/i, '').replace(/\s*```$/, '').trim();
@@ -48,15 +83,32 @@ function sanitizeArtifactHtml(input) {
 function kiloInstruction(code, prompt) {
   return `Create a polished animated video scene from this idea.\n\nPrompt: ${prompt || 'Turn this code into a short cinematic video.'}\n\nCode/subject:\n${code || '(none)'}`;
 }
-async function fetchKiloText(code, prompt, model, stream) {
-  const response = await fetch(KILO_ENDPOINT, {
+async function fetchText(config, code, prompt, stream) {
+  const messages = [{role: 'system', content: AI_SYSTEM}, {role: 'user', content: kiloInstruction(code, prompt)}];
+  const body = config.format === 'anthropic'
+    ? {model: config.model, system: AI_SYSTEM, messages: [{role: 'user', content: kiloInstruction(code, prompt)}], max_tokens: 6000, stream: !!stream}
+    : {model: config.model, messages, max_tokens: 6000, temperature: 0.7, stream: !!stream};
+  const response = await fetch(config.endpoint, {
     method: 'POST',
-    headers: {'Content-Type': 'application/json', ...(stream ? {Accept: 'text/event-stream'} : {})},
-    body: JSON.stringify({model, messages: [{role: 'system', content: AI_SYSTEM}, {role: 'user', content: kiloInstruction(code, prompt)}], max_tokens: 6000, temperature: 0.7, stream: !!stream}),
+    headers: {...config.headers, ...(stream ? {Accept: 'text/event-stream'} : {})},
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(stream ? 240000 : 150000)
   });
-  if (!response.ok) throw new Error(`Arinx AI could not reach Kilo (${response.status}). Please try again in a moment.`);
+  if (!response.ok) {
+    let message = '';
+    try { const data = await response.json(); message = String(data?.error?.message || data?.error || '').slice(0, 160); } catch { /* ignore */ }
+    throw new Error(`Arinx AI could not reach ${config.label} (${response.status})${message ? ' · ' + message : ''}.`);
+  }
   return response;
+}
+function textFromCompletion(data, format) {
+  if (format === 'anthropic') return String((data?.content || []).map(part => part.text || '').join('')).trim();
+  const message = data?.choices?.[0]?.message || {};
+  return String(message.content || message.reasoning || '').trim();
+}
+function deltaFromEvent(parsed, format) {
+  if (format === 'anthropic') return String(parsed?.delta?.text || '');
+  return String(parsed?.choices?.[0]?.delta?.content || parsed?.choices?.[0]?.message?.content || '');
 }
 function isCompleteHtml(html) {
   return /<\/html>/i.test(String(html || '')) && String(html || '').length >= 150;
@@ -70,16 +122,15 @@ function repairHtml(html) {
   if (!/<\/html>/i.test(out)) out += '</html>';
   return out;
 }
-async function generateArtifact(code, prompt, titleHint = '', model = AI_MODEL) {
+async function generateArtifact(code, prompt, titleHint = '', config = providerConfig({})) {
   let best = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await fetchKiloText(code, prompt, model, false);
+    const response = await fetchText(config, code, prompt, false);
     const data = await response.json();
-    const message = data.choices?.[0]?.message || {};
-    let text = String(message.content || '').trim();
-    if (!extractHtmlDocument(text)) text = String(message.reasoning || '');
+    let text = textFromCompletion(data, config.format);
+    if (!extractHtmlDocument(text) && config.format === 'openai') text = String(data?.choices?.[0]?.message?.reasoning || '');
     const candidate = sanitizeArtifactHtml(extractHtmlDocument(text));
-    const routed = String(data.model || model).slice(0, 80);
+    const routed = String(data.model || config.model).slice(0, 120);
     if (candidate.includes('<') && (!best || candidate.length > best.html.length)) {
       best = {
         title: htmlTitle(candidate, titleHint),
@@ -166,7 +217,7 @@ async function currentUser(req, db) {
   if (!account) return null;
   account.role = effectiveRole(account);
   if (account.role === 'owner' && account.email && String(account.email).toLowerCase() === OWNER_EMAIL) {
-    db.prepare("UPDATE users SET role='owner' WHERE email=? AND role<>'owner'").bind(account.email).run().catch(() => {});
+    try { await db.prepare("UPDATE users SET role='owner' WHERE email=? AND role<>'owner'").bind(account.email).run(); } catch { /* session still works */ }
   }
   if (account.suspended && account.suspended_until && account.suspended_until <= Date.now()) {
     await db.prepare('UPDATE users SET suspended=0,suspended_until=0 WHERE id=?').bind(account.id).run();
@@ -238,7 +289,8 @@ function mapManagedVideo(v) {
     createdAt: v.createdAt,
     creatorId: v.creatorId,
     author: v.author,
-    authorRole: v.authorRole || '',
+    authorEmail: v.authorEmail || '',
+    authorRole: effectiveRole({email: v.authorEmail, role: v.authorRole}),
     url: embed ? '' : `/api/media/${v.id}`,
     embed,
     thumb: v.thumb_url || (hasThumb ? `/api/thumb/${v.id}` : ''),
@@ -405,7 +457,7 @@ export async function onRequest({request:req, env}) {
 
     if (path === 'videos' && method === 'GET') {
       const now = Date.now();
-      const rows = await db.prepare(`SELECT v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,u.id AS creatorId,u.name AS author,u.role AS authorRole,
+      const rows = await db.prepare(`SELECT v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,u.id AS creatorId,u.name AS author,u.email AS authorEmail,u.role AS authorRole,
         EXISTS(SELECT 1 FROM video_thumbs t WHERE t.video_id=v.id) AS hasThumb
         FROM videos v JOIN users u ON u.id=v.user_id
         WHERE NOT (v.taken_down=1 AND (v.taken_down_until=0 OR v.taken_down_until>?))
@@ -548,8 +600,8 @@ export async function onRequest({request:req, env}) {
       const [, id, kind] = match;
       if (!(await videoExists(db, id))) return fail('Video not found.', 404);
       if (kind === 'comments' && method === 'GET') {
-        const rows = await db.prepare('SELECT c.id,c.body,c.created_at AS createdAt,u.name,u.role AS authorRole FROM comments c JOIN users u ON u.id=c.user_id WHERE c.video_id=? ORDER BY c.created_at DESC LIMIT 100').bind(id).all();
-        return json({comments: rows.results});
+        const rows = (await db.prepare('SELECT c.id,c.body,c.created_at AS createdAt,u.name,u.email,u.role AS authorRole FROM comments c JOIN users u ON u.id=c.user_id WHERE c.video_id=? ORDER BY c.created_at DESC LIMIT 100').bind(id).all()).results.map(c => ({...c, authorRole: effectiveRole(c)}));
+        return json({comments: rows});
       }
       if (kind === 'likes' && method === 'GET') {
         const count = await db.prepare('SELECT COUNT(*) AS count FROM likes WHERE video_id=?').bind(id).first();
@@ -590,14 +642,31 @@ export async function onRequest({request:req, env}) {
       return json({creators: rows.results.map(r => r.creator_id)});
     }
 
+    if (path === 'arinx-ai/models' && method === 'GET') {
+      const providers = Object.entries(AI_PROVIDERS).map(([id, provider]) => ({id, label: provider.label, needsKey: provider.key, format: provider.format}));
+      try {
+        const response = await fetch(KILO_MODELS_ENDPOINT, {signal: AbortSignal.timeout(9000)});
+        if (!response.ok) throw new Error('models unavailable');
+        const data = await response.json();
+        const models = (data.data || [])
+          .filter(item => /:free|kilo-auto\/free/i.test(String(item.id || '')))
+          .map(item => ({id: String(item.id).slice(0, 120), name: String(item.name || item.id).slice(0, 120)}))
+          .slice(0, 80);
+        return json({models: models.length ? models : DEFAULT_MODELS, providers});
+      } catch {
+        return json({models: DEFAULT_MODELS, providers});
+      }
+    }
+
     if (path === 'arinx-ai' && method === 'POST') {
       const body = await req.json();
       const code = CLEAN(body.code).slice(0, 16000);
       const prompt = CLEAN(body.prompt).slice(0, 2000);
       const titleHint = CLEAN(body.title).slice(0, 120);
       if (!code && !prompt) return fail('Describe an idea or paste some code first.');
-      const model = String(env.KILO_MODEL || AI_MODEL).slice(0, 80);
-      const generated = await generateArtifact(code, prompt, titleHint, model);
+      const config = providerConfig({...body, model: body.model || String(env.KILO_MODEL || AI_MODEL)});
+      if (config.error) return fail(config.error, 400);
+      const generated = await generateArtifact(code, prompt, titleHint, config);
       const video = await createAiVideo(db, user, {...body, code, prompt}, generated);
       return json(video, 201);
     }
@@ -608,18 +677,19 @@ export async function onRequest({request:req, env}) {
       const prompt = CLEAN(body.prompt).slice(0, 2000);
       const titleHint = CLEAN(body.title).slice(0, 120);
       if (!code && !prompt) return fail('Describe an idea or paste some code first.');
-      const model = String(env.KILO_MODEL || AI_MODEL).slice(0, 80);
+      const config = providerConfig({...body, model: body.model || String(env.KILO_MODEL || AI_MODEL)});
+      if (config.error) return fail(config.error, 400);
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
         async start(controller) {
           const send = payload => controller.enqueue(encoder.encode(JSON.stringify(payload) + '\n'));
           let accumulated = '';
-          let routedModel = model;
+          let routedModel = config.model;
           try {
-            send({type: 'status', message: 'Live from Kilo · ' + model});
-            const response = await fetchKiloText(code, prompt, model, true);
+            send({type: 'status', message: `Live from ${config.label} · ${config.model}`});
+            const response = await fetchText(config, code, prompt, true);
             const contentType = response.headers.get('content-type') || '';
-            if (response.body && contentType.includes('text/event-stream')) {
+            if (response.body && (contentType.includes('text/event-stream') || contentType.includes('event-stream'))) {
               const reader = response.body.getReader();
               const decoder = new TextDecoder();
               let buffer = '';
@@ -634,16 +704,16 @@ export async function onRequest({request:req, env}) {
                   if (!data || data === '[DONE]') continue;
                   try {
                     const parsed = JSON.parse(data);
-                    routedModel = String(parsed.model || routedModel).slice(0, 80);
-                    const delta = parsed.choices?.[0]?.delta?.content || parsed.choices?.[0]?.message?.content || '';
+                    routedModel = String(parsed.model || routedModel).slice(0, 120);
+                    const delta = deltaFromEvent(parsed, config.format);
                     if (delta) { accumulated += delta; send({type: 'delta', text: delta}); }
                   } catch { /* ignore partial lines */ }
                 }
               }
             } else {
               const data = await response.json();
-              routedModel = String(data.model || routedModel).slice(0, 80);
-              accumulated = String(data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '');
+              routedModel = String(data.model || routedModel).slice(0, 120);
+              accumulated = textFromCompletion(data, config.format);
               if (accumulated) send({type: 'delta', text: accumulated});
             }
             let generated = null;
@@ -657,7 +727,7 @@ export async function onRequest({request:req, env}) {
               };
             } else {
               send({type: 'status', message: 'Kilo stream was incomplete — generating the full scene…'});
-              const fallback = await generateArtifact(code, prompt, titleHint, model);
+              const fallback = await generateArtifact(code, prompt, titleHint, config);
               accumulated = fallback.raw || fallback.html;
               routedModel = fallback.model;
               send({type: 'delta', text: accumulated});
@@ -726,7 +796,7 @@ export async function onRequest({request:req, env}) {
         const rows = q
           ? await db.prepare(`SELECT ${columns} FROM users WHERE lower(name) LIKE ? ESCAPE '\\' OR lower(email) LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 100`).bind(`%${esc(q)}%`, `%${esc(q)}%`).all()
           : await db.prepare(`SELECT ${columns} FROM users ORDER BY created_at DESC LIMIT 100`).all();
-        return json({users: rows.results});
+        return json({users: rows.results.map(u => ({...u, role: effectiveRole(u)}))});
       }
       let m = path.match(/^admin\/users\/([^/]+)\/suspend$/);
       if (m && method === 'POST') {
@@ -788,7 +858,7 @@ export async function onRequest({request:req, env}) {
       }
       if (path === 'admin/comments' && method === 'GET') {
         const rows = (await db.prepare('SELECT c.id,c.body,c.created_at AS createdAt,c.video_id AS videoId,u.name,u.email,u.role AS role FROM comments c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC LIMIT 100').all()).results;
-        return json({comments: rows});
+        return json({comments: rows.map(c => ({...c, role: effectiveRole(c)}))});
       }
       m = path.match(/^admin\/comments\/([^/]+)$/);
       if (m && method === 'DELETE') {
@@ -799,7 +869,7 @@ export async function onRequest({request:req, env}) {
       }
       if (path === 'admin/videos' && method === 'GET') {
         const rows = (await db.prepare('SELECT v.id,v.title,v.category,v.created_at AS createdAt,v.provider,v.source_url AS sourceUrl,v.taken_down AS takenDown,v.taken_down_until AS takenDownUntil,u.name,u.email,u.role AS role FROM videos v JOIN users u ON u.id=v.user_id ORDER BY v.created_at DESC LIMIT 100').all()).results;
-        return json({videos: rows});
+        return json({videos: rows.map(v => ({...v, role: effectiveRole(v)}))});
       }
       m = path.match(/^admin\/videos\/([^/]+)\/takedown$/);
       if (m && method === 'POST') {

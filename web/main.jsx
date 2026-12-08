@@ -226,7 +226,7 @@ function App() {
           <button className="rail-btn" onClick={() => setPaletteOpen(true)}><Command size={20} /><span>Jump</span></button>
           <button className="rail-btn" onClick={() => setTheme(value => (value === 'dark' ? 'light' : 'dark'))}>{theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}<span>Theme</span></button>
           {user ? (
-            <button className="rail-avatar" onClick={() => setMenuOpen(value => !value)} aria-label="Account menu"><Avatar name={user.name} size={38} /><span className="presence" /></button>
+            <button className="rail-avatar" onClick={() => setMenuOpen(value => !value)} aria-label="Account menu"><Avatar name={user.name} size={38} role={user.role} email={user.email} /><span className="presence" /></button>
           ) : (
             <button className="rail-btn" onClick={() => setAuthOpen(true)}><UserRound size={20} /><span>Sign in</span></button>
           )}
@@ -247,10 +247,10 @@ function App() {
             <button className="btn btn-primary publish-btn" onClick={() => (user ? setUploadOpen(true) : setAuthOpen(true))}><UploadCloud size={16} /><span>Publish</span></button>
             {user ? (
               <div className="user-menu" ref={menuRef}>
-                <button className="avatar-btn" onClick={() => setMenuOpen(value => !value)} aria-label="Account menu"><Avatar name={user.name} size={36} /></button>
+                <button className="avatar-btn" onClick={() => setMenuOpen(value => !value)} aria-label="Account menu"><Avatar name={user.name} size={36} role={user.role} email={user.email} /></button>
                 {menuOpen && (
                   <div className="user-pop glass">
-                    <div className="user-pop-head"><Avatar name={user.name} size={40} /><div><b>{user.name} <RoleBadge role={user.role} /></b><small>{user.role} account</small></div></div>
+                    <div className="user-pop-head"><Avatar name={user.name} size={40} role={user.role} email={user.email} /><div><b>{user.name} <RoleBadge role={user.role} /></b><small>{user.role} account</small></div></div>
                     {isAdmin && <a className="user-pop-item" href="/admin"><LayoutDashboard size={16} />{panelLabel}</a>}
                     <button className="user-pop-item" onClick={() => { setMenuOpen(false); setUploadOpen(true); }}><UploadCloud size={16} />Publish a video</button>
                     <button className="user-pop-item" onClick={() => { setMenuOpen(false); go({page: 'library'}); }}><Bookmark size={16} />Your library</button>
