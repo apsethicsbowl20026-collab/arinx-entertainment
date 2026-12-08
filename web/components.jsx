@@ -8,31 +8,7 @@ import {CATEGORIES, OWNER_EMAIL, avatarGradient, clamp, cx, fmtCount, fmtDuratio
 export function Logo({word = true, small = false}) {
   return (
     <span className={cx('logo', small && 'logo-sm')}>
-      <span className="logo-mark" aria-hidden="true">
-        <svg viewBox="0 0 48 48" role="img" aria-hidden="true">
-          <defs>
-            <linearGradient id="arinx-mark-bg" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="#5aa2ff" />
-              <stop offset="0.5" stopColor="#1768e8" />
-              <stop offset="1" stopColor="#0b4bb8" />
-            </linearGradient>
-            <linearGradient id="arinx-mark-a" x1="0" y1="0" x2="0.8" y2="1">
-              <stop offset="0" stopColor="#ffffff" />
-              <stop offset="0.55" stopColor="#d9eeff" />
-              <stop offset="1" stopColor="#9dcaff" />
-            </linearGradient>
-            <linearGradient id="arinx-mark-cut" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="#39d8ff" />
-              <stop offset="1" stopColor="#0b5ed7" />
-            </linearGradient>
-          </defs>
-          <rect x="1" y="1" width="46" height="46" rx="14" fill="url(#arinx-mark-bg)" />
-          <path d="M24 8 40.5 40h-8.1l-2.4-5.8h-11.6L16 40H7.5L24 8Z" fill="url(#arinx-mark-a)" />
-          <path d="M21 28.8h5.9L24 21.4l-3 7.4Z" fill="url(#arinx-mark-cut)" />
-          <path d="M31 12.5 40.5 40h-4.9L28.1 18.2 31 12.5Z" fill="#8fd8ff" opacity="0.65" />
-          <path d="M24 8 7.5 40H12L24 13.6 36 40h4.5L24 8Z" fill="#ffffff" opacity="0.12" />
-        </svg>
-      </span>
+      <img className="logo-mark" src="/logo-arinx.svg" alt="Arin-X" aria-hidden="true" />
       {word && <span className="logo-word">ARINX<span className="logo-dot">.</span></span>}
     </span>
   );

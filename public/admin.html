@@ -14,7 +14,8 @@
   *{box-sizing:border-box}
   body{margin:0}
   header{background:var(--surface);border-bottom:1px solid var(--line);padding:0 28px;height:60px;display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:10}
-  .brand{font-weight:800;font-size:20px;letter-spacing:-1px;color:var(--accent);text-decoration:none}
+  .brand{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:20px;letter-spacing:-1px;color:var(--accent);text-decoration:none}
+  .brand img{width:36px;height:30px;object-fit:contain}
   .brand small{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.4px;margin-left:8px}
   header nav{margin-left:auto;display:flex;align-items:center;gap:14px;font-size:14px}
   header a{color:var(--muted);text-decoration:none}
@@ -80,7 +81,7 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="/">ARINX<small id="brand-panel">CONTROL PANEL</small></a>
+  <a class="brand" href="/"><img src="/logo-arinx.svg" alt="Arin-X">ARINX<small id="brand-panel">CONTROL PANEL</small></a>
   <nav><span id="whoami"></span><a href="/">← Back to ARINX</a><a href="#" id="logout" hidden>Sign out</a></nav>
 </header>
 
