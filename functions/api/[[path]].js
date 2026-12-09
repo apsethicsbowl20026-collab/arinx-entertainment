@@ -819,7 +819,7 @@ export async function onRequest({request:req, env}) {
         list.push({
           id: s.id, title: s.title, description: s.description, category: s.category,
           artUrl: s.art_url || '', author: s.author, authorEmail: s.authorEmail || '',
-          authorRole: effectiveRole(s), userId: s.user_id, episodeCount: s.episodeCount,
+          authorRole: effectiveRole({email: s.authorEmail, role: s.authorRole}), userId: s.user_id, episodeCount: s.episodeCount,
           thumb: first ? (first.thumb_url || (first.hasThumb ? `/api/thumb/${first.id}` : '')) : '',
           firstEpisodeId: first?.id || '', createdAt: s.created_at, updatedAt: s.updated_at
         });
@@ -845,7 +845,7 @@ export async function onRequest({request:req, env}) {
       if (!s) return fail('Series not found.', 404);
       const rows = (await db.prepare(`SELECT se.position,se.title AS episodeTitle,${episodeSelect} FROM series_episodes se JOIN videos v ON v.id=se.video_id JOIN users u ON u.id=v.user_id WHERE se.series_id=? AND ${visibleEpisode} ORDER BY se.position`).bind(seriesMatch[1], Date.now()).all()).results;
       return json({
-        series: {id: s.id, title: s.title, description: s.description, category: s.category, artUrl: s.art_url || '', author: s.author, authorEmail: s.authorEmail || '', authorRole: effectiveRole(s), userId: s.user_id, createdAt: s.created_at, updatedAt: s.updated_at},
+        series: {id: s.id, title: s.title, description: s.description, category: s.category, artUrl: s.art_url || '', author: s.author, authorEmail: s.authorEmail || '', authorRole: effectiveRole({email: s.authorEmail, role: s.authorRole}), userId: s.user_id, createdAt: s.created_at, updatedAt: s.updated_at},
         episodes: rows.map(r => ({...mapManagedVideo(r), position: r.position, episodeTitle: r.episodeTitle || r.title}))
       });
     }
