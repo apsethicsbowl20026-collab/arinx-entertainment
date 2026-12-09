@@ -2,8 +2,9 @@ import React, {useMemo, useState} from 'react';
 import {Clapperboard, Compass, Film, Sparkles, UploadCloud} from 'lucide-react';
 import {CATEGORIES, greeting} from './lib.js';
 import {CategoryPills, EmptyState, ProgressRow, Rail, VideoCard} from './components.jsx';
+import {PostsFeed} from './posts.jsx';
 
-export function YouTubeHome({videos, progress, saved, onOpen, onNavigate, onUpload, user}) {
+export function YouTubeHome({videos, posts = [], progress, saved, onOpen, onNavigate, onUpload, onNeedAuth, onPostsChanged, notify, user}) {
   const [category, setCategory] = useState('All');
   const counts = useMemo(() => {
     const result = {All: videos.length};
@@ -60,6 +61,13 @@ export function YouTubeHome({videos, progress, saved, onOpen, onNavigate, onUplo
             </div>
           </div>
         </div>
+      )}
+
+      {posts.length > 0 && (
+        <section className="yt-posts-wrap">
+          <div className="yt-posts-head"><span className="eyebrow">From the community</span><button onClick={() => onNavigate({page: 'posts'})}>All posts →</button></div>
+          <PostsFeed posts={posts} user={user} compact onChanged={onPostsChanged} onNeedAuth={onNeedAuth} notify={notify} onNavigate={onNavigate} />
+        </section>
       )}
     </div>
   );

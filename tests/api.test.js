@@ -15,7 +15,7 @@ test('returns 404 for unknown API paths',async()=>{const r=await call('unknown',
 test('account, social and upload flows work with D1 and R2 bindings', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const objects=new Map();
   const MEDIA={async put(key,body){objects.set(key,body)},async get(key){const data=objects.get(key);return data?{body:data,size:data.byteLength}:null},async delete(key){objects.delete(key)}};
@@ -40,7 +40,7 @@ test('account, social and upload flows work with D1 and R2 bindings', async()=>{
 test('admin endpoints enforce roles and manage members', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=async(name,email)=>{const r=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name,email,password:'a-strong-password'})},env);assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0]};
@@ -63,7 +63,7 @@ test('admin endpoints enforce roles and manage members', async()=>{
 test('uploads are stored in D1 chunks and streamed with range support when R2 is absent', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name:'Chunk Creator',email:'chunks@example.com',password:'a-strong-password'})},env);
@@ -89,7 +89,7 @@ test('uploads are stored in D1 chunks and streamed with range support when R2 is
 test('publishes external video links without storing media', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name:'Link Creator',email:'links@example.com',password:'a-strong-password'})},env);
@@ -108,7 +108,7 @@ test('publishes external video links without storing media', async()=>{
 test('owners manage roles and deletions while admins can only suspend members', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=async(name,email)=>{const r=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name,email,password:'a-strong-password'})},env);assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0]};
@@ -153,7 +153,7 @@ test('owners manage roles and deletions while admins can only suspend members', 
 test('Arinx AI creates a playable artifact through keyless Kilo', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const originalFetch=globalThis.fetch;
@@ -177,7 +177,7 @@ test('Arinx AI creates a playable artifact through keyless Kilo', async()=>{
 test('Arinx AI exposes models and accepts BYOK provider selection', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const originalFetch=globalThis.fetch, seen=[];
@@ -201,7 +201,7 @@ test('Arinx AI exposes models and accepts BYOK provider selection', async()=>{
 test('Arinx AI streams live Kilo output and takedowns hide videos temporarily', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=async(name,email)=>{const r=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name,email,password:'a-strong-password'})},env);assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0]};
@@ -235,5 +235,40 @@ test('Arinx AI streams live Kilo output and takedowns hide videos temporarily', 
     const artifact=await call(`artifact/${done.video.id}`,{},env);assert.match(await artifact.text(),/Live scene/);
   } finally { globalThis.fetch=originalFetch; }
   assert.equal((await call(`admin/videos/${videoId}`,{method:'DELETE',headers:{Origin:'https://example.com',Cookie:ownerCookie}},env)).status,200);
+  sql.close();
+});
+
+test('Streams posts and Series playlists work with owner moderation', async()=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {readFileSync}=await import('node:fs');
+  const sql=new DatabaseSync(':memory:');
+  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values)||null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
+  const env={DB};
+  const jsonHeaders={Origin:'https://example.com','Content-Type':'application/json'};
+  const request=(path,method,cookie,body)=>call(path,{method,headers:{...jsonHeaders,...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body||{})},env);
+  const reg=await request('auth','POST','',{action:'register',name:'Series Creator',email:'series@example.com',password:'a-strong-password'});
+  assert.equal(reg.status,201);
+  const cookie=reg.headers.get('set-cookie').split(';')[0];
+  const user=sql.prepare('SELECT id FROM users WHERE email=?').get('series@example.com');
+  sql.prepare("INSERT INTO videos (id,user_id,title,description,category,object_key,content_type,created_at,provider) VALUES ('series-video','"+user.id+"','Episode One','','Entertainment','','video/mp4',1,'d1')").run();
+  const post=await request('posts','POST',cookie,{body:'A new community post',linkUrl:'https://example.com/watch'});
+  assert.equal(post.status,201);
+  const posts=await call('posts',{},env);assert.equal((await posts.json()).posts[0].body,'A new community post');
+  const created=await request('series','POST',cookie,{title:'Blue Planet',description:'A cinematic series',category:'Science'});
+  assert.equal(created.status,201);
+  const series=await created.json();
+  const added=await request(`series/${series.id}/episodes`,'POST',cookie,{videoId:'series-video',title:'Pilot'});
+  assert.equal(added.status,201);
+  const list=await call('series',{},env);
+  const listed=(await list.json()).series.find(s=>s.id===series.id);
+  assert.equal(listed.episodeCount,1);assert.equal(listed.firstEpisodeId,'series-video');
+  const detail=await call(`series/${series.id}`,{},env);
+  const body=await detail.json();
+  assert.equal(body.episodes[0].episodeTitle,'Pilot');
+  const missing=await request('series','POST','',{title:'No auth'});assert.equal(missing.status,401);
+  const removed=await request(`series/${series.id}/episodes/series-video`,'DELETE',cookie);assert.equal(removed.status,200);
+  assert.equal((await (await call(`series/${series.id}`,{},env)).json()).episodes.length,0);
+  const deleted=await request(`posts/${(await post.json()).id}`,'DELETE',cookie);assert.equal(deleted.status,200);
   sql.close();
 });

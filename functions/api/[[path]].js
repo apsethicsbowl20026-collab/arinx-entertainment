@@ -300,6 +300,16 @@ function mapManagedVideo(v) {
     license: provider === 'external' ? 'Published from an external source' : provider === 'arinx-ai' ? 'Made with ARINX AI · keyless Kilo model' : 'Uploaded by creator'
   };
 }
+function mapPost(p) {
+  return {
+    id: p.id, body: p.body, userId: p.user_id || p.userId,
+    author: p.name, authorEmail: p.authorEmail || '',
+    authorRole: effectiveRole({email: p.authorEmail, role: p.authorRole}),
+    imageUrl: p.image_url || '', linkUrl: p.link_url || '', createdAt: p.created_at || p.createdAt
+  };
+}
+const visibleEpisode = 'NOT (v.taken_down=1 AND (v.taken_down_until=0 OR v.taken_down_until>?))';
+const episodeSelect = `v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,u.id AS creatorId,u.name AS author,u.email AS authorEmail,u.role AS authorRole,EXISTS(SELECT 1 FROM video_thumbs t WHERE t.video_id=v.id) AS hasThumb`;
 
 async function oembed(url) {
   try {
@@ -390,6 +400,7 @@ async function deleteVideoCascade(db, env, id) {
   await db.prepare('DELETE FROM ai_artifacts WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM likes WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM comments WHERE video_id=?').bind(id).run();
+  await db.prepare('DELETE FROM series_episodes WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM videos WHERE id=?').bind(id).run();
   return true;
 }
@@ -770,6 +781,111 @@ export async function onRequest({request:req, env}) {
       }});
     }
 
+    if (path === 'posts' && method === 'GET') {
+      const rows = (await db.prepare('SELECT p.id,p.body,p.image_url,p.link_url,p.created_at AS createdAt,p.user_id,u.name,u.email AS authorEmail,u.role AS authorRole FROM posts p JOIN users u ON u.id=p.user_id ORDER BY p.created_at DESC LIMIT 100').all()).results;
+      return json({posts: rows.map(mapPost)});
+    }
+    if (path === 'posts' && method === 'POST') {
+      if (!user) return fail('Sign in to share a post.', 401);
+      const body = await req.json();
+      const text = CLEAN(body.body).slice(0, 2000);
+      if (!text) return fail('Write something first.');
+      const linkUrl = normalizeUrl(body.linkUrl)?.toString() || '';
+      const imageUrl = normalizeUrl(body.imageUrl)?.toString() || '';
+      const id = crypto.randomUUID();
+      const createdAt = Date.now();
+      await db.prepare('INSERT INTO posts (id,user_id,body,image_url,link_url,created_at) VALUES (?,?,?,?,?,?)')
+        .bind(id, user.id, text, imageUrl, linkUrl, createdAt).run();
+      return json({id, body: text, author: user.name, authorEmail: user.email, authorRole: user.role, userId: user.id, imageUrl, linkUrl, createdAt}, 201);
+    }
+    const postMatch = path.match(/^posts\/([^/]+)$/);
+    if (postMatch && method === 'DELETE') {
+      if (!user) return fail('Sign in to continue.', 401);
+      const row = await db.prepare('SELECT p.id,p.user_id,u.email,u.role FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id=?').bind(postMatch[1]).first();
+      if (!row) return fail('Post not found.', 404);
+      if (row.user_id !== user.id && !isAdmin(user)) return fail('You can only delete your own posts.', 403);
+      await db.prepare('DELETE FROM posts WHERE id=?').bind(postMatch[1]).run();
+      return json({ok: true});
+    }
+
+    if (path === 'series' && method === 'GET') {
+      const now = Date.now();
+      const rows = (await db.prepare(`SELECT s.*,u.name AS author,u.email AS authorEmail,u.role AS authorRole,
+        (SELECT COUNT(*) FROM series_episodes se JOIN videos v ON v.id=se.video_id WHERE se.series_id=s.id AND ${visibleEpisode}) AS episodeCount
+        FROM series s JOIN users u ON u.id=s.user_id ORDER BY s.updated_at DESC LIMIT 100`).bind(now).all()).results;
+      const list = [];
+      for (const s of rows) {
+        const first = await db.prepare(`SELECT ${episodeSelect} FROM series_episodes se JOIN videos v ON v.id=se.video_id JOIN users u ON u.id=v.user_id WHERE se.series_id=? AND ${visibleEpisode} ORDER BY se.position LIMIT 1`).bind(s.id, now).first();
+        list.push({
+          id: s.id, title: s.title, description: s.description, category: s.category,
+          artUrl: s.art_url || '', author: s.author, authorEmail: s.authorEmail || '',
+          authorRole: effectiveRole(s), userId: s.user_id, episodeCount: s.episodeCount,
+          thumb: first ? (first.thumb_url || (first.hasThumb ? `/api/thumb/${first.id}` : '')) : '',
+          firstEpisodeId: first?.id || '', createdAt: s.created_at, updatedAt: s.updated_at
+        });
+      }
+      return json({series: list});
+    }
+    if (path === 'series' && method === 'POST') {
+      if (!user) return fail('Sign in to create a series.', 401);
+      const body = await req.json();
+      const title = CLEAN(body.title).slice(0, 120);
+      if (!title) return fail('Give your series a title.');
+      const description = CLEAN(body.description).slice(0, 2000);
+      const category = CATEGORIES.includes(body.category) ? body.category : 'Entertainment';
+      const artUrl = normalizeUrl(body.artUrl)?.toString() || '';
+      const id = crypto.randomUUID(), now = Date.now();
+      await db.prepare('INSERT INTO series (id,user_id,title,description,category,art_url,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(id, user.id, title, description, category, artUrl, now, now).run();
+      return json({id, title, description, category, artUrl, userId: user.id, author: user.name, authorRole: user.role, episodeCount: 0, createdAt: now, updatedAt: now}, 201);
+    }
+    const seriesMatch = path.match(/^series\/([^/]+)$/);
+    if (seriesMatch && method === 'GET') {
+      const s = await db.prepare('SELECT s.*,u.name AS author,u.email AS authorEmail,u.role AS authorRole FROM series s JOIN users u ON u.id=s.user_id WHERE s.id=?').bind(seriesMatch[1]).first();
+      if (!s) return fail('Series not found.', 404);
+      const rows = (await db.prepare(`SELECT se.position,se.title AS episodeTitle,${episodeSelect} FROM series_episodes se JOIN videos v ON v.id=se.video_id JOIN users u ON u.id=v.user_id WHERE se.series_id=? AND ${visibleEpisode} ORDER BY se.position`).bind(seriesMatch[1], Date.now()).all()).results;
+      return json({
+        series: {id: s.id, title: s.title, description: s.description, category: s.category, artUrl: s.art_url || '', author: s.author, authorEmail: s.authorEmail || '', authorRole: effectiveRole(s), userId: s.user_id, createdAt: s.created_at, updatedAt: s.updated_at},
+        episodes: rows.map(r => ({...mapManagedVideo(r), position: r.position, episodeTitle: r.episodeTitle || r.title}))
+      });
+    }
+    const addEpisode = path.match(/^series\/([^/]+)\/episodes$/);
+    if (addEpisode && method === 'POST') {
+      if (!user) return fail('Sign in to manage a series.', 401);
+      const s = await db.prepare('SELECT id,user_id FROM series WHERE id=?').bind(addEpisode[1]).first();
+      if (!s) return fail('Series not found.', 404);
+      if (s.user_id !== user.id && !isAdmin(user)) return fail('Only the series creator or an admin can add episodes.', 403);
+      const body = await req.json();
+      const video = await db.prepare('SELECT id,title,taken_down,taken_down_until FROM videos WHERE id=?').bind(String(body.videoId || '').slice(0, 80)).first();
+      if (!video || activeTakedown(video)) return fail('That video is not available.');
+      if (await db.prepare('SELECT 1 FROM series_episodes WHERE series_id=? AND video_id=?').bind(s.id, video.id).first()) return fail('That video is already in this series.', 409);
+      const last = await db.prepare('SELECT COALESCE(MAX(position),0) AS position FROM series_episodes WHERE series_id=?').bind(s.id).first();
+      const position = (last?.position || 0) + 1;
+      await db.prepare('INSERT INTO series_episodes (series_id,video_id,position,title,created_at) VALUES (?,?,?,?,?)')
+        .bind(s.id, video.id, position, CLEAN(body.title).slice(0, 120) || video.title, Date.now()).run();
+      await db.prepare('UPDATE series SET updated_at=? WHERE id=?').bind(Date.now(), s.id).run();
+      return json({ok: true, seriesId: s.id, videoId: video.id, position}, 201);
+    }
+    const removeEpisode = path.match(/^series\/([^/]+)\/episodes\/([^/]+)$/);
+    if (removeEpisode && method === 'DELETE') {
+      if (!user) return fail('Sign in to manage a series.', 401);
+      const s = await db.prepare('SELECT id,user_id FROM series WHERE id=?').bind(removeEpisode[1]).first();
+      if (!s) return fail('Series not found.', 404);
+      if (s.user_id !== user.id && !isAdmin(user)) return fail('Only the series creator or an admin can remove episodes.', 403);
+      await db.prepare('DELETE FROM series_episodes WHERE series_id=? AND video_id=?').bind(s.id, removeEpisode[2]).run();
+      await db.prepare('UPDATE series SET updated_at=? WHERE id=?').bind(Date.now(), s.id).run();
+      return json({ok: true});
+    }
+    if (seriesMatch && method === 'DELETE') {
+      if (!user) return fail('Sign in to manage a series.', 401);
+      const s = await db.prepare('SELECT id,user_id FROM series WHERE id=?').bind(seriesMatch[1]).first();
+      if (!s) return fail('Series not found.', 404);
+      if (s.user_id !== user.id && !isAdmin(user)) return fail('Only the series creator or an admin can delete this series.', 403);
+      await db.prepare('DELETE FROM series_episodes WHERE series_id=?').bind(s.id).run();
+      await db.prepare('DELETE FROM series WHERE id=?').bind(s.id).run();
+      return json({ok: true});
+    }
+
     if (path.startsWith('admin')) {
       if (!isAdmin(user)) return fail('Admin access required.', 403);
       const count = async sql => (await db.prepare(sql).first()).count;
@@ -780,6 +896,8 @@ export async function onRequest({request:req, env}) {
           comments: await count('SELECT COUNT(*) AS count FROM comments'),
           likes: await count('SELECT COUNT(*) AS count FROM likes'),
           subscriptions: await count('SELECT COUNT(*) AS count FROM subscriptions'),
+          posts: await count('SELECT COUNT(*) AS count FROM posts'),
+          series: await count('SELECT COUNT(*) AS count FROM series'),
           suspended: (await db.prepare('SELECT COUNT(*) AS count FROM users WHERE suspended=1 AND (suspended_until=0 OR suspended_until>?)').bind(Date.now()).first()).count,
           aiVideos: await count("SELECT COUNT(*) AS count FROM videos WHERE provider='arinx-ai'"),
           takenDown: (await db.prepare('SELECT COUNT(*) AS count FROM videos WHERE taken_down=1 AND (taken_down_until=0 OR taken_down_until>?)').bind(Date.now()).first()).count
@@ -851,6 +969,12 @@ export async function onRequest({request:req, env}) {
         for (const video of videos) await deleteVideoCascade(db, env, video.id);
         await db.prepare('DELETE FROM likes WHERE user_id=?').bind(id).run();
         await db.prepare('DELETE FROM comments WHERE user_id=?').bind(id).run();
+        await db.prepare('DELETE FROM posts WHERE user_id=?').bind(id).run();
+        const ownedSeries = (await db.prepare('SELECT id FROM series WHERE user_id=?').bind(id).all()).results;
+        for (const s of ownedSeries) {
+          await db.prepare('DELETE FROM series_episodes WHERE series_id=?').bind(s.id).run();
+          await db.prepare('DELETE FROM series WHERE id=?').bind(s.id).run();
+        }
         await db.prepare('DELETE FROM subscriptions WHERE user_id=? OR creator_id=?').bind(id, id).run();
         await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
         await db.prepare('DELETE FROM users WHERE id=?').bind(id).run();

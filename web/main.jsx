@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  Bookmark, Clapperboard, Command, Compass, LayoutDashboard, LogOut, Moon, Plus,
+  Bookmark, Clapperboard, Command, Compass, LayoutDashboard, LogOut, MessageCircle, Moon, Plus,
   Search, Shield, Sparkles, Sun, UploadCloud, UserRound
 } from 'lucide-react';
 import catalog from './catalog.json';
@@ -10,6 +10,8 @@ import {Avatar, Logo, RoleBadge, Toasts} from './components.jsx';
 import {AuthModal, CommandPalette, UploadModal} from './overlays.jsx';
 import {Library, SearchPage, Shorts} from './pages.jsx';
 import {YouTubeHome} from './ytHome.jsx';
+import {PostsFeed} from './posts.jsx';
+import {SeriesDetail, SeriesHome, SeriesModal} from './series.jsx';
 import {ArinxAI} from './ai.jsx';
 import {Watch} from './watch.jsx';
 import './style.css';
@@ -19,14 +21,17 @@ const readRoute = () => {
   const id = params.get('v');
   if (id) return {page: 'watch', id};
   const page = params.get('page');
-  if (['shorts', 'library', 'search', 'ai'].includes(page)) return {page, q: params.get('q') || '', tab: params.get('tab') || ''};
-  return {page: 'home'};
+  const mode = params.has('mode') ? (params.get('mode') === 'series' ? 'series' : 'streams') : null;
+  if (['shorts', 'library', 'search', 'ai', 'posts', 'series', 'seriesDetail', 'mylist'].includes(page)) return {page, mode, q: params.get('q') || '', tab: params.get('tab') || '', id: params.get('id') || ''};
+  return {page: 'home', mode};
 };
 const toQuery = route => {
   if (!route) return '';
   const params = new URLSearchParams();
   if (route.page === 'watch' && route.id) params.set('v', route.id);
   else if (route.page && route.page !== 'home') params.set('page', route.page);
+  if (route.page === 'seriesDetail' && route.id) params.set('id', route.id);
+  if (route.mode === 'series') params.set('mode', 'series');
   if (route.q) params.set('q', route.q);
   if (route.tab) params.set('tab', route.tab);
   return params.toString();
@@ -34,6 +39,11 @@ const toQuery = route => {
 
 function App() {
   const [route, setRoute] = useState(readRoute);
+  const [mode, setMode] = useState(() => readRoute().mode || read('arinx.mode', 'streams'));
+  const [seriesList, setSeriesList] = useState([]);
+  const [postsList, setPostsList] = useState([]);
+  const [seriesOpen, setSeriesOpen] = useState(false);
+  const [myList, setMyList] = useState(() => read('arinx.myList', []));
   const [user, setUser] = useState(undefined);
   const [managed, setManaged] = useState([]);
   const [health, setHealth] = useState(null);
@@ -67,12 +77,20 @@ function App() {
     try { const data = await api('videos'); setManaged(data.videos || []); } catch { /* keep catalog */ }
     return [];
   }, []);
+  const loadSeries = useCallback(async () => {
+    try { const data = await api('series'); setSeriesList(data.series || []); } catch { /* keep empty */ }
+  }, []);
+  const loadPosts = useCallback(async () => {
+    try { const data = await api('posts'); setPostsList(data.posts || []); } catch { /* keep empty */ }
+  }, []);
 
   useEffect(() => {
     let alive = true;
     api('auth').then(data => alive && setUser(data.user)).catch(() => alive && setUser(null));
     api('health').then(data => alive && setHealth(data)).catch(() => {});
     api('videos').then(data => alive && setManaged(data.videos || [])).catch(() => {});
+    api('series').then(data => alive && setSeriesList(data.series || [])).catch(() => {});
+    api('posts').then(data => alive && setPostsList(data.posts || [])).catch(() => {});
     return () => { alive = false; };
   }, []);
 
@@ -88,7 +106,7 @@ function App() {
   }, [route.page, route.q]);
 
   useEffect(() => {
-    const onPop = () => setRoute(readRoute());
+    const onPop = () => { const next = readRoute(); setRoute(next); setMode(next.mode || read('arinx.mode', 'streams')); };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -126,7 +144,8 @@ function App() {
 
   const go = useCallback(next => {
     if (next?.openAuth) { setAuthOpen(true); return; }
-    const target = !next ? {page: 'home'} : typeof next === 'string' ? {page: next} : next.id && !next.page ? {page: 'watch', id: next.id} : next;
+    const picked = !next ? {page: 'home'} : typeof next === 'string' ? {page: next} : next.id && !next.page ? {page: 'watch', id: next.id} : next;
+    const target = {...picked, mode: picked.mode || mode};
     setMenuOpen(false);
     setCinema(false);
     const qs = toQuery(target);
@@ -138,6 +157,21 @@ function App() {
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (document.startViewTransition && !reduce) document.startViewTransition(apply);
     else apply();
+  }, [mode]);
+
+  const switchMode = nextMode => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    write('arinx.mode', nextMode);
+    go({page: nextMode === 'series' ? 'series' : 'home', mode: nextMode});
+  };
+
+  const toggleMyList = useCallback(id => {
+    setMyList(current => {
+      const next = current.includes(id) ? current.filter(item => item !== id) : [id, ...current];
+      write('arinx.myList', next);
+      return next;
+    });
   }, []);
 
   const openVideo = useCallback(video => {
@@ -200,10 +234,17 @@ function App() {
   }, [user, theme, isAdmin, isOwner, go]);
 
   const watchVideo = route.page === 'watch' ? videos.find(video => video.id === route.id) : null;
-  const navItems = [
+  const navItems = mode === 'series' ? [
+    {page: 'series', label: 'Series', icon: Clapperboard},
+    {page: 'mylist', label: 'My list', icon: Bookmark},
+    {page: 'posts', label: 'Posts', icon: MessageCircle},
+    {page: 'search', label: 'Search', icon: Search},
+    {page: 'library', label: 'Library', icon: Bookmark}
+  ] : [
     {page: 'home', label: 'Discover', icon: Compass},
     {page: 'ai', label: 'Arinx AI', icon: Sparkles},
     {page: 'shorts', label: 'Shorts', icon: Clapperboard},
+    {page: 'posts', label: 'Posts', icon: MessageCircle},
     {page: 'search', label: 'Search', icon: Search},
     {page: 'library', label: 'Library', icon: Bookmark}
   ];
@@ -212,7 +253,7 @@ function App() {
     <div className="app">
       <div className="ambient" aria-hidden="true"><span className="orb orb-a" /><span className="orb orb-b" /><span className="orb orb-c" /><span className="grid-lines" /></div>
       <aside className="rail">
-        <button className="rail-logo" onClick={() => go({page: 'home'})} aria-label="ARINX home"><Logo word={false} /></button>
+        <button className="rail-logo" onClick={() => go({page: mode === 'series' ? 'series' : 'home'})} aria-label="ARINX home"><Logo word={false} /></button>
         <nav className="rail-nav" aria-label="Primary">
           {navItems.map(({page, label, icon: Icon}) => (
             <button key={page} className={cx('rail-btn', route.page === page && 'active')} onClick={() => go({page})} aria-current={route.page === page ? 'page' : undefined}>
@@ -235,7 +276,11 @@ function App() {
 
       <div className="shell">
         <header className="topbar">
-          <button className="topbar-brand" onClick={() => go({page: 'home'})} aria-label="ARINX home"><Logo /></button>
+          <button className="topbar-brand" onClick={() => go({page: mode === 'series' ? 'series' : 'home'})} aria-label="ARINX home"><Logo /></button>
+          <div className="mode-switch" role="tablist" aria-label="Choose experience">
+            <button role="tab" aria-selected={mode === 'streams'} className={cx(mode === 'streams' && 'active')} onClick={() => switchMode('streams')}><Compass size={15} />Streams</button>
+            <button role="tab" aria-selected={mode === 'series'} className={cx(mode === 'series' && 'active')} onClick={() => switchMode('series')}><Clapperboard size={15} />Series</button>
+          </div>
           <form className="global-search" onSubmit={submitSearch} role="search">
             <Search size={18} />
             <input ref={searchRef} value={searchDraft} onChange={event => setSearchDraft(event.target.value)} placeholder="Search films, creators, frequencies…" aria-label="Search ARINX" />
@@ -265,7 +310,12 @@ function App() {
         </header>
 
         <main className="stage">
-          {route.page === 'home' && <YouTubeHome videos={videos} progress={progress} saved={saved} onOpen={openVideo} onNavigate={go} onUpload={() => (user ? setUploadOpen(true) : setAuthOpen(true))} user={user} maxMB={maxMB} />}
+          {route.page === 'home' && mode === 'streams' && <YouTubeHome videos={videos} posts={postsList} progress={progress} saved={saved} onOpen={openVideo} onNavigate={go} onUpload={() => (user ? setUploadOpen(true) : setAuthOpen(true))} onNeedAuth={() => setAuthOpen(true)} onPostsChanged={loadPosts} notify={notify} user={user} maxMB={maxMB} />}
+          {(route.page === 'series' || route.page === 'mylist' || (route.page === 'home' && mode === 'series')) && (
+            <SeriesHome series={seriesList} videos={videos} myList={myList} onToggleList={toggleMyList} onOpen={openVideo} onNavigate={go} user={user} onCreate={() => setSeriesOpen(true)} onlyList={route.page === 'mylist'} />
+          )}
+          {route.page === 'seriesDetail' && <SeriesDetail id={route.id} videos={videos} user={user} myList={myList} onToggleList={toggleMyList} onOpen={openVideo} onNavigate={go} notify={notify} onChange={loadSeries} />}
+          {route.page === 'posts' && <PostsFeed posts={postsList} user={user} onChanged={loadPosts} onNeedAuth={() => setAuthOpen(true)} notify={notify} onNavigate={go} />}
           {route.page === 'ai' && <ArinxAI onOpen={openVideo} onCreated={loadVideos} notify={notify} user={user} />}
           {route.page === 'watch' && <Watch video={watchVideo} videos={videos} user={user} liked={likedList.includes(route.id)} saved={saved.includes(route.id)} progress={progress} onProgress={saveProgress} onToggleSave={toggleSave} onToggleLike={toggleLikeLocal} onNavigate={go} onAuth={() => setAuthOpen(true)} notify={notify} cinema={cinema} setCinema={setCinema} />}
           {route.page === 'shorts' && <Shorts videos={videos} saved={saved} onOpen={openVideo} onToggleSave={toggleSave} onLike={video => { if (!user) setAuthOpen(true); else notify('Open the video to leave a like'); }} />}
@@ -287,16 +337,29 @@ function App() {
       </div>
 
       <nav className="bottom-nav glass" aria-label="Mobile">
-        <button className={cx(route.page === 'home' && 'active')} onClick={() => go({page: 'home'})}><Compass size={20} /><span>Discover</span></button>
-        <button className={cx(route.page === 'shorts' && 'active')} onClick={() => go({page: 'shorts'})}><Clapperboard size={20} /><span>Shorts</span></button>
-        <button className={cx(route.page === 'ai' && 'active')} onClick={() => go({page: 'ai'})} aria-label="Arinx AI"><Sparkles size={20} /><span>AI</span></button>
-        <button className={cx(route.page === 'library' && 'active')} onClick={() => go({page: 'library'})}><Bookmark size={20} /><span>Library</span></button>
-        <button className={cx(route.page === 'search' && 'active')} onClick={() => go({page: 'search'})}><Search size={20} /><span>Search</span></button>
+        {mode === 'series' ? (
+          <>
+            <button className={cx(route.page === 'series' && 'active')} onClick={() => go({page: 'series'})}><Clapperboard size={20} /><span>Series</span></button>
+            <button className={cx(route.page === 'mylist' && 'active')} onClick={() => go({page: 'mylist'})}><Bookmark size={20} /><span>My list</span></button>
+            <button className={cx(route.page === 'posts' && 'active')} onClick={() => go({page: 'posts'})}><MessageCircle size={20} /><span>Posts</span></button>
+            <button className={cx(route.page === 'library' && 'active')} onClick={() => go({page: 'library'})}><Bookmark size={20} /><span>Library</span></button>
+            <button className={cx(mode === 'series' && 'active')} onClick={() => switchMode('streams')}><Compass size={20} /><span>Streams</span></button>
+          </>
+        ) : (
+          <>
+            <button className={cx(route.page === 'home' && 'active')} onClick={() => go({page: 'home'})}><Compass size={20} /><span>Discover</span></button>
+            <button className={cx(route.page === 'shorts' && 'active')} onClick={() => go({page: 'shorts'})}><Clapperboard size={20} /><span>Shorts</span></button>
+            <button className={cx(route.page === 'ai' && 'active')} onClick={() => go({page: 'ai'})} aria-label="Arinx AI"><Sparkles size={20} /><span>AI</span></button>
+            <button className={cx(route.page === 'posts' && 'active')} onClick={() => go({page: 'posts'})}><MessageCircle size={20} /><span>Posts</span></button>
+            <button className={cx(route.page === 'search' && 'active')} onClick={() => go({page: 'search'})}><Search size={20} /><span>Search</span></button>
+          </>
+        )}
       </nav>
 
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} onDone={setUser} notify={notify} />
       <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} user={user} maxMB={maxMB} onUploaded={uploaded} onNeedAuth={() => { setUploadOpen(false); setAuthOpen(true); }} notify={notify} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} videos={videos} actions={actions} onNavigate={go} onOpenVideo={openVideo} />
+      <SeriesModal open={seriesOpen} onClose={() => setSeriesOpen(false)} onCreated={created => { loadSeries(); go({page: 'seriesDetail', id: created.id}); }} notify={notify} />
       <Toasts items={toasts} onDismiss={id => setToasts(current => current.filter(toast => toast.id !== id))} />
     </div>
   );
