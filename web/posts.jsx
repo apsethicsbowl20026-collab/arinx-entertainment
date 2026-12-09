@@ -1,6 +1,6 @@
 import React, {useState} from 'react';
-import {Link2, MessageCircle, Send, Sparkles, Trash2} from 'lucide-react';
-import {api, cx, post, timeAgo} from './lib.js';
+import {ImagePlus, Link2, MessageCircle, Send, Sparkles, Trash2, X} from 'lucide-react';
+import {api, cx, post, timeAgo, uploadImage} from './lib.js';
 import {Avatar, EmptyState, RoleBadge} from './components.jsx';
 
 function canDelete(postItem, user) {
@@ -39,17 +39,33 @@ export function PostCard({post: item, user, onDelete, onNavigate}) {
 export function PostsFeed({posts, user, onChanged, onNeedAuth, notify, onNavigate, compact = false}) {
   const [text, setText] = useState('');
   const [link, setLink] = useState('');
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+
+  const chooseImage = event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) { setError('Choose a JPG, PNG, WEBP or GIF image.'); return; }
+    if (file.size > 6 * 1048576) { setError('Images must be under 6 MB.'); return; }
+    setImageFile(file); setImagePreview(URL.createObjectURL(file)); setError('');
+  };
+  const clearImage = () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+    setImageFile(null); setImagePreview('');
+  };
 
   const submit = async event => {
     event.preventDefault();
     if (!user) { onNeedAuth?.(); return; }
-    if (!text.trim()) return;
+    if (!text.trim() && !imageFile) return;
     setSending(true); setError('');
     try {
-      await post('posts', {body: text.trim(), linkUrl: link.trim()});
-      setText(''); setLink('');
+      let imageUrl = '';
+      if (imageFile) { const uploaded = await uploadImage(imageFile); imageUrl = uploaded.url; }
+      await post('posts', {body: text.trim(), linkUrl: link.trim(), imageUrl});
+      setText(''); setLink(''); clearImage();
       notify?.('Post shared with the community');
       onChanged?.();
     } catch (err) { setError(err.message || 'Could not share that post.'); }
@@ -80,10 +96,12 @@ export function PostsFeed({posts, user, onChanged, onNeedAuth, notify, onNavigat
         <form className="post-composer glass" onSubmit={submit}>
           <Avatar name={user.name} size={40} role={user.role} email={user.email} />
           <div className="composer-main">
-            <textarea value={text} onChange={event => setText(event.target.value)} maxLength={2000} placeholder="What's happening in your world?" aria-label="Write a post" />
+            <textarea value={text} onChange={event => setText(event.target.value)} maxLength={2000} placeholder="Write text, attach an image, or both…" aria-label="Write a post" />
+            {imagePreview && <div className="composer-image"><img src={imagePreview} alt="Attached preview" /><button type="button" onClick={clearImage} aria-label="Remove image"><X size={16} /></button></div>}
             <div className="composer-row">
+              <label className="btn btn-glass composer-file"><ImagePlus size={15} />Image<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={chooseImage} hidden /></label>
               <input value={link} onChange={event => setLink(event.target.value)} placeholder="Optional link (https://…)" aria-label="Optional link" />
-              <button className="btn btn-primary" type="submit" disabled={sending || !text.trim()}>{sending ? 'Sharing…' : 'Share'}<Send size={15} /></button>
+              <button className="btn btn-primary" type="submit" disabled={sending || (!text.trim() && !imageFile)}>{sending ? 'Sharing…' : 'Share'}<Send size={15} /></button>
             </div>
             {error && <div className="form-error">{error}</div>}
           </div>

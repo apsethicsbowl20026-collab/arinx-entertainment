@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  Archive, ArrowRight, Check, ChevronRight, Command, Eye, EyeOff, FileVideo, Film, Globe2,
-  Link2, Loader2, LockKeyhole, Mail, Play, Search, ShieldCheck, Sparkles, UploadCloud, UserRound,
+  Archive, ArrowRight, Check, ChevronRight, Clapperboard, Command, Eye, EyeOff, FileVideo, Film, Globe2,
+  Link2, Loader2, LockKeyhole, Mail, Play, Radio, Search, ShieldCheck, Sparkles, UploadCloud, UserRound,
   Youtube, Zap
 } from 'lucide-react';
 import {CATEGORIES, capturePoster, clamp, cx, detectProvider, fmtDuration, post, uploadFile} from './lib.js';
@@ -92,7 +92,7 @@ export function AuthModal({open, onClose, onDone, notify}) {
   );
 }
 
-export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeedAuth, notify}) {
+export function UploadModal({open, onClose, user, maxMB = 16, series = [], onUploaded, onNeedAuth, notify}) {
   const inputRef = useRef(null);
   const [tab, setTab] = useState('file');
   const [file, setFile] = useState(null);
@@ -102,6 +102,11 @@ export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeed
   const [analyzing, setAnalyzing] = useState(false);
   const [fields, setFields] = useState({title: '', description: '', category: 'Entertainment'});
   const [link, setLink] = useState({url: '', title: '', category: 'Entertainment'});
+  const [destination, setDestination] = useState('video');
+  const [seriesId, setSeriesId] = useState('');
+  const [newSeries, setNewSeries] = useState('');
+  const [episodeTitle, setEpisodeTitle] = useState('');
+  const [live, setLive] = useState(false);
   const [progress, setProgress] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -112,6 +117,7 @@ export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeed
     setTab('file'); setFile(null); setPoster(null); setDuration(0); setAnalyzing(false);
     setFields({title: '', description: '', category: 'Entertainment'});
     setLink({url: '', title: '', category: 'Entertainment'});
+    setDestination('video'); setSeriesId(''); setNewSeries(''); setEpisodeTitle(''); setLive(false);
     setProgress(0); setBusy(false); setError('');
   }, [open]);
   const detected = detectProvider(link.url);
@@ -134,6 +140,21 @@ export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeed
     setPoster(result.poster); setDuration(result.duration); setAnalyzing(false);
   };
 
+  const finish = async (id, title = '') => {
+    let targetSeries = seriesId;
+    if (destination === 'series') {
+      if (!targetSeries && newSeries.trim()) {
+        const created = await post('series', {title: newSeries.trim(), category: tab === 'file' ? fields.category : link.category});
+        targetSeries = created.id;
+      }
+      if (!targetSeries) throw new Error('Choose a series or name a new one first.');
+      await post(`series/${targetSeries}/episodes`, {videoId: id, title: episodeTitle.trim() || title});
+    }
+    notify(destination === 'series' ? 'Episode added to your series' : destination === 'short' ? 'Short published' : live && destination === 'video' ? 'Live video published' : 'Video published to ARINX');
+    onUploaded(id, {destination, seriesId: targetSeries, live: destination === 'video' && live});
+    onClose();
+  };
+
   const submitFile = async event => {
     event.preventDefault();
     if (!user) { onNeedAuth(); return; }
@@ -147,12 +168,12 @@ export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeed
       data.append('description', fields.description.trim());
       data.append('category', fields.category);
       data.append('duration', String(Math.round(duration)));
+      data.append('isShort', destination === 'short' ? '1' : '0');
+      data.append('isLive', destination === 'video' && live ? '1' : '0');
       if (poster) data.append('poster', poster, 'poster.jpg');
       const result = await uploadFile(data, setProgress);
       setProgress(100);
-      notify('Video published to ARINX');
-      onUploaded(result.id);
-      onClose();
+      await finish(result.id, fields.title.trim());
     } catch (err) { setError(err.message); setBusy(false); setProgress(0); }
   };
 
@@ -162,14 +183,32 @@ export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeed
     if (!detected) { setError('Paste a YouTube, Vimeo, Internet Archive or direct MP4/WebM/MOV link.'); return; }
     setBusy(true); setError('');
     try {
-      const data = await post('videos', {url: link.url.trim(), title: link.title.trim(), category: link.category});
-      notify(`Linked from ${detected.label}`);
-      onUploaded(data.id);
-      onClose();
+      const data = await post('videos', {url: link.url.trim(), title: link.title.trim(), category: link.category, isShort: destination === 'short', isLive: destination === 'video' && live});
+      await finish(data.id, link.title.trim());
     } catch (err) { setError(err.message); setBusy(false); }
   };
 
   const providers = [['YouTube', Youtube], ['Vimeo', Film], ['Archive', Archive], ['Direct URL', Globe2]];
+  const destinationControls = (
+    <div className="publish-destination">
+      <div className="segmented wide" role="tablist" aria-label="Publish destination">
+        <button type="button" role="tab" aria-selected={destination === 'video'} className={cx(destination === 'video' && 'active')} onClick={() => { setDestination('video'); setError(''); }}><Film size={15} />Video</button>
+        <button type="button" role="tab" aria-selected={destination === 'short'} className={cx(destination === 'short' && 'active')} onClick={() => { setDestination('short'); setError(''); }}><Clapperboard size={15} />Short</button>
+        <button type="button" role="tab" aria-selected={destination === 'series'} className={cx(destination === 'series' && 'active')} onClick={() => { setDestination('series'); setError(''); }}><Radio size={15} />Series episode</button>
+      </div>
+      {destination === 'video' && (
+        <label className="check-line"><input type="checkbox" checked={live} onChange={event => setLive(event.target.checked)} /><span><Radio size={14} />Live now — appears in Streams with a LIVE badge</span></label>
+      )}
+      {destination === 'short' && <p className="destination-hint">Shorts live only in the Shorts feed. Keep it under one minute.</p>}
+      {destination === 'series' && (
+        <div className="publish-series">
+          <div className="field-control"><select value={seriesId} onChange={event => { setSeriesId(event.target.value); setNewSeries(''); }} aria-label="Choose a series"><option value="">New series…</option>{series.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></div>
+          {!seriesId && <div className="field-control"><input value={newSeries} onChange={event => setNewSeries(event.target.value)} placeholder="Series title, e.g. Blue Planet" aria-label="New series title" /></div>}
+          <div className="field-control"><input value={episodeTitle} onChange={event => setEpisodeTitle(event.target.value)} placeholder="Episode title (optional)" aria-label="Episode title" /></div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <Modal open={open} onClose={() => { if (!busy) onClose(); }} label="Publish a video" size="upload">
@@ -217,6 +256,7 @@ export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeed
               </>
             )}
           </div>
+          {destinationControls}
           <div className="upload-grid">
             <label className="field span-2">
               <span>Title</span>
@@ -262,6 +302,7 @@ export function UploadModal({open, onClose, user, maxMB = 16, onUploaded, onNeed
               <p>YouTube and Vimeo play in a private embed, Internet Archive streams in its own player, and direct MP4/WebM links are redirected to the source. Nothing is copied.</p>
             </div>
           </div>
+          {destinationControls}
           <div className="upload-grid">
             <label className="field">
               <span>Title <em>optional — we fetch it when we can</em></span>

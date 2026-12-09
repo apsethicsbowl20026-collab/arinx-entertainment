@@ -191,7 +191,7 @@ function ShortSlide({video, muted, onToggleMute, onOpen, saved, onToggleSave, on
 export function Shorts({videos, saved, onOpen, onToggleSave, onLike}) {
   const [muted, setMuted] = useState(true);
   const list = useMemo(() => {
-    const playable = videos.filter(video => video.url || video.embed);
+    const playable = videos.filter(video => video.short && (video.url || video.embed));
     const preferred = playable.filter(video => ['Music', 'Animation', 'Sports', 'Science', 'Coding'].includes(video.category));
     return [...preferred, ...playable.filter(video => !preferred.includes(video))].slice(0, 14);
   }, [videos]);

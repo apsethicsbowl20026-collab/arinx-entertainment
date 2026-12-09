@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Clapperboard, Compass, Film, Sparkles, UploadCloud} from 'lucide-react';
+import {Clapperboard, Compass, Film, Radio, Sparkles, UploadCloud} from 'lucide-react';
 import {CATEGORIES, greeting} from './lib.js';
 import {CategoryPills, EmptyState, ProgressRow, Rail, VideoCard} from './components.jsx';
 import {PostsFeed} from './posts.jsx';
@@ -12,6 +12,7 @@ export function YouTubeHome({videos, posts = [], progress, saved, onOpen, onNavi
     return result;
   }, [videos]);
   const shown = category === 'All' ? videos : videos.filter(video => video.category === category);
+  const liveList = videos.filter(video => video.live);
   const continueList = Object.entries(progress)
     .map(([id, entry]) => ({video: videos.find(v => v.id === id), entry}))
     .filter(item => item.video && item.entry.t > 5 && (!item.entry.d || item.entry.t < item.entry.d - 12))
@@ -23,6 +24,12 @@ export function YouTubeHome({videos, posts = [], progress, saved, onOpen, onNavi
       <div className="yt-chips">
         <CategoryPills value={category} onChange={setCategory} counts={counts} />
       </div>
+
+      {liveList.length > 0 && (
+        <Rail title="Live now" eyebrow="Happening on ARINX">
+          {liveList.map((video, index) => <VideoCard key={video.id} video={video} onOpen={onOpen} index={index} />)}
+        </Rail>
+      )}
 
       {shown.length ? (
         <>

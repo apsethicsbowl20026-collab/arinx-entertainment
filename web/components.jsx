@@ -53,6 +53,7 @@ export function VideoCard({video, onOpen, index = 0, progress = 0, dense = false
         <Thumb video={video} className="card-thumb">
           <span className="card-play"><Play size={20} fill="currentColor" /></span>
           {label && <span className={cx('badge', 'provider', `provider-${label.toLowerCase().replace(/\s+/g, '-')}`)}>{label}</span>}
+          {video.live && <span className="badge live-badge"><span className="live-dot" />LIVE</span>}
           {progress > 0 && <span className="card-progress"><i style={{width: `${clamp(progress, 2, 100)}%`}} /></span>}
         </Thumb>
       </button>

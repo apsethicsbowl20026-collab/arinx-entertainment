@@ -206,9 +206,11 @@ function App() {
     setUser(null); setMenuOpen(false); notify('Signed out of ARINX');
   };
 
-  const uploaded = async id => {
+  const uploaded = async (id, meta = {}) => {
     try { const data = await api('videos'); setManaged(data.videos || []); } catch { /* noop */ }
-    go({page: 'watch', id});
+    loadSeries();
+    if (meta.seriesId) go({page: 'seriesDetail', id: meta.seriesId});
+    else go({page: 'watch', id});
   };
 
   const submitSearch = event => {
@@ -357,7 +359,7 @@ function App() {
       </nav>
 
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} onDone={setUser} notify={notify} />
-      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} user={user} maxMB={maxMB} onUploaded={uploaded} onNeedAuth={() => { setUploadOpen(false); setAuthOpen(true); }} notify={notify} />
+      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} user={user} maxMB={maxMB} series={seriesList} onUploaded={uploaded} onNeedAuth={() => { setUploadOpen(false); setAuthOpen(true); }} notify={notify} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} videos={videos} actions={actions} onNavigate={go} onOpenVideo={openVideo} />
       <SeriesModal open={seriesOpen} onClose={() => setSeriesOpen(false)} onCreated={created => { loadSeries(); go({page: 'seriesDetail', id: created.id}); }} notify={notify} />
       <Toasts items={toasts} onDismiss={id => setToasts(current => current.filter(toast => toast.id !== id))} />

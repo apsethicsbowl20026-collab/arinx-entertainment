@@ -113,6 +113,12 @@ export async function api(path, options = {}) {
 
 export const post = (path, body = {}) => api(path, { method: 'POST', body: JSON.stringify(body) });
 
+export async function uploadImage(file) {
+  const data = new FormData();
+  data.append('file', file);
+  return api('posts/image', {method: 'POST', body: data});
+}
+
 export function detectProvider(raw) {
   const text = String(raw || '').trim();
   if (!text) return null;

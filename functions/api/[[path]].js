@@ -207,6 +207,8 @@ function canManageTarget(actor, target) {
   return null;
 }
 const POSTER_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const POST_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const POST_IMAGE_LIMIT = 6 * 1024 * 1024;
 const VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v']);
 const CLEAN = value => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
 
@@ -295,6 +297,8 @@ function mapManagedVideo(v) {
     embed,
     thumb: v.thumb_url || (hasThumb ? `/api/thumb/${v.id}` : ''),
     durationSec: v.duration_sec || 0,
+    short: !!v.is_short,
+    live: !!v.is_live,
     sourceUrl: v.source_url || '',
     provider,
     license: provider === 'external' ? 'Published from an external source' : provider === 'arinx-ai' ? 'Made with ARINX AI · keyless Kilo model' : 'Uploaded by creator'
@@ -309,7 +313,7 @@ function mapPost(p) {
   };
 }
 const visibleEpisode = 'NOT (v.taken_down=1 AND (v.taken_down_until=0 OR v.taken_down_until>?))';
-const episodeSelect = `v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,u.id AS creatorId,u.name AS author,u.email AS authorEmail,u.role AS authorRole,EXISTS(SELECT 1 FROM video_thumbs t WHERE t.video_id=v.id) AS hasThumb`;
+const episodeSelect = `v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,v.is_short,v.is_live,u.id AS creatorId,u.name AS author,u.email AS authorEmail,u.role AS authorRole,EXISTS(SELECT 1 FROM video_thumbs t WHERE t.video_id=v.id) AS hasThumb`;
 
 async function oembed(url) {
   try {
@@ -468,7 +472,7 @@ export async function onRequest({request:req, env}) {
 
     if (path === 'videos' && method === 'GET') {
       const now = Date.now();
-      const rows = await db.prepare(`SELECT v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,u.id AS creatorId,u.name AS author,u.email AS authorEmail,u.role AS authorRole,
+      const rows = await db.prepare(`SELECT v.id,v.title,v.description,v.category,v.created_at AS createdAt,v.object_key,v.source_url,v.embed_type,v.provider,v.duration_sec,v.thumb_url,v.is_short,v.is_live,u.id AS creatorId,u.name AS author,u.email AS authorEmail,u.role AS authorRole,
         EXISTS(SELECT 1 FROM video_thumbs t WHERE t.video_id=v.id) AS hasThumb
         FROM videos v JOIN users u ON u.id=v.user_id
         WHERE NOT (v.taken_down=1 AND (v.taken_down_until=0 OR v.taken_down_until>?))
@@ -488,8 +492,10 @@ export async function onRequest({request:req, env}) {
       const description = CLEAN(body.description).slice(0, 5000);
       const category = CATEGORIES.includes(body.category) ? body.category : 'Entertainment';
       const id = crypto.randomUUID();
-      await db.prepare('INSERT INTO videos (id,user_id,title,description,category,object_key,content_type,created_at,source_url,embed_type,provider,duration_sec,thumb_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .bind(id, user.id, title, description, category, '', 'video/' + parsed.embedType, Date.now(), parsed.sourceUrl, parsed.embedType, 'external', 0, parsed.thumbUrl || '')
+      const isShort = ['1', 'true', 'yes'].includes(String(body.isShort || '').toLowerCase()) ? 1 : 0;
+      const isLive = ['1', 'true', 'yes'].includes(String(body.isLive || '').toLowerCase()) ? 1 : 0;
+      await db.prepare('INSERT INTO videos (id,user_id,title,description,category,object_key,content_type,created_at,source_url,embed_type,provider,duration_sec,thumb_url,is_short,is_live) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(id, user.id, title, description, category, '', 'video/' + parsed.embedType, Date.now(), parsed.sourceUrl, parsed.embedType, 'external', 0, parsed.thumbUrl || '', isShort, isLive)
         .run();
       return json({id, provider: parsed.embedType, author: parsed.author}, 201);
     }
@@ -583,8 +589,10 @@ export async function onRequest({request:req, env}) {
       const provider = env.MEDIA ? 'r2' : 'd1';
       const key = provider === 'r2' ? `videos/${id}` : '';
       const duration = Math.min(Math.max(Number(form.get('duration')) || 0, 0), 86400);
-      await db.prepare('INSERT INTO videos (id,user_id,title,description,category,object_key,content_type,created_at,source_url,embed_type,provider,duration_sec,thumb_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .bind(id, user.id, title, description, category, key, file.type, Date.now(), '', '', provider, duration, '')
+      const isShort = ['1', 'true', 'yes'].includes(String(form.get('isShort') || '').toLowerCase()) ? 1 : 0;
+      const isLive = ['1', 'true', 'yes'].includes(String(form.get('isLive') || '').toLowerCase()) ? 1 : 0;
+      await db.prepare('INSERT INTO videos (id,user_id,title,description,category,object_key,content_type,created_at,source_url,embed_type,provider,duration_sec,thumb_url,is_short,is_live) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(id, user.id, title, description, category, key, file.type, Date.now(), '', '', provider, duration, '', isShort, isLive)
         .run();
       try {
         if (provider === 'r2') {
@@ -781,6 +789,28 @@ export async function onRequest({request:req, env}) {
       }});
     }
 
+    if (path === 'posts/image' && method === 'POST') {
+      if (!user) return fail('Sign in to attach an image.', 401);
+      let form;
+      try { form = await req.formData(); }
+      catch { return fail('Could not read that image.', 400); }
+      const file = form.get('file');
+      if (!(file instanceof File) || !POST_IMAGE_TYPES.has(file.type) || file.size === 0 || file.size > POST_IMAGE_LIMIT) {
+        return fail('Choose a JPG, PNG, WEBP or GIF image under 6 MB.');
+      }
+      const id = crypto.randomUUID();
+      await db.prepare('INSERT INTO post_images (id,content_type,bytes,created_at) VALUES (?,?,?,?)')
+        .bind(id, file.type, new Uint8Array(await file.arrayBuffer()), Date.now()).run();
+      return json({id, url: `/api/post-image/${id}`}, 201);
+    }
+    if (path.startsWith('post-image/') && method === 'GET') {
+      const id = path.slice('post-image/'.length);
+      const row = await db.prepare('SELECT content_type,bytes FROM post_images WHERE id=?').bind(id).first();
+      if (!row) return fail('Image not found.', 404);
+      const bytes = new Uint8Array(row.bytes);
+      return new Response(bytes, {headers: {'Content-Type': row.content_type, 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'public, max-age=31536000, immutable'}});
+    }
+
     if (path === 'posts' && method === 'GET') {
       const rows = (await db.prepare('SELECT p.id,p.body,p.image_url,p.link_url,p.created_at AS createdAt,p.user_id,u.name,u.email AS authorEmail,u.role AS authorRole FROM posts p JOIN users u ON u.id=p.user_id ORDER BY p.created_at DESC LIMIT 100').all()).results;
       return json({posts: rows.map(mapPost)});
@@ -789,9 +819,15 @@ export async function onRequest({request:req, env}) {
       if (!user) return fail('Sign in to share a post.', 401);
       const body = await req.json();
       const text = CLEAN(body.body).slice(0, 2000);
-      if (!text) return fail('Write something first.');
       const linkUrl = normalizeUrl(body.linkUrl)?.toString() || '';
-      const imageUrl = normalizeUrl(body.imageUrl)?.toString() || '';
+      const rawImage = String(body.imageUrl || '').trim();
+      const localImage = rawImage.match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
+      let imageUrl = '';
+      if (localImage) {
+        if (!await db.prepare('SELECT 1 FROM post_images WHERE id=?').bind(localImage[1]).first()) return fail('That image is no longer available.');
+        imageUrl = rawImage;
+      } else imageUrl = normalizeUrl(rawImage)?.toString() || '';
+      if (!text && !imageUrl) return fail('Write something or attach an image.');
       const id = crypto.randomUUID();
       const createdAt = Date.now();
       await db.prepare('INSERT INTO posts (id,user_id,body,image_url,link_url,created_at) VALUES (?,?,?,?,?,?)')
@@ -801,10 +837,12 @@ export async function onRequest({request:req, env}) {
     const postMatch = path.match(/^posts\/([^/]+)$/);
     if (postMatch && method === 'DELETE') {
       if (!user) return fail('Sign in to continue.', 401);
-      const row = await db.prepare('SELECT p.id,p.user_id,u.email,u.role FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id=?').bind(postMatch[1]).first();
+      const row = await db.prepare('SELECT p.id,p.user_id,p.image_url,u.email,u.role FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id=?').bind(postMatch[1]).first();
       if (!row) return fail('Post not found.', 404);
       if (row.user_id !== user.id && !isAdmin(user)) return fail('You can only delete your own posts.', 403);
       await db.prepare('DELETE FROM posts WHERE id=?').bind(postMatch[1]).run();
+      const localImage = String(row.image_url || '').match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
+      if (localImage) await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
       return json({ok: true});
     }
 
@@ -969,6 +1007,11 @@ export async function onRequest({request:req, env}) {
         for (const video of videos) await deleteVideoCascade(db, env, video.id);
         await db.prepare('DELETE FROM likes WHERE user_id=?').bind(id).run();
         await db.prepare('DELETE FROM comments WHERE user_id=?').bind(id).run();
+        const ownedPosts = (await db.prepare('SELECT id,image_url FROM posts WHERE user_id=?').bind(id).all()).results;
+        for (const p of ownedPosts) {
+          const localImage = String(p.image_url || '').match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
+          if (localImage) await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
+        }
         await db.prepare('DELETE FROM posts WHERE user_id=?').bind(id).run();
         const ownedSeries = (await db.prepare('SELECT id FROM series WHERE user_id=?').bind(id).all()).results;
         for (const s of ownedSeries) {
