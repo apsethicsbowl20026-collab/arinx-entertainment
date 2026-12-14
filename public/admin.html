@@ -94,7 +94,7 @@
 <main id="app" hidden>
   <section class="owner-panel" id="owner-panel" hidden>
     <h2>Owner panel</h2>
-    <p>Full control: hire admins, suspend any member for 24 hours, a week, a month, a year or until restored, permanently delete accounts/videos/comments, and restore anything. Admins can only temporarily suspend regular members and temporarily take down videos — they cannot delete or change roles.</p>
+    <p>Full control: hire admins, suspend any member, send warning messages that appear in a user's notification bell, permanently delete accounts/videos/comments/series, and restore anything. Admins can warn, temporarily suspend regular members and temporarily take down videos — they cannot delete or change roles.</p>
   </section>
   <h1>Site overview</h1>
   <div class="cards" id="counts"></div>
@@ -111,6 +111,7 @@
       <option value="365d" data-owner-only>1 year</option>
       <option value="forever" data-owner-only>Until I restore it</option>
     </select>
+    <input id="mod-message" type="search" placeholder="Warning message to the user (optional)" autocomplete="off"/>
   </div>
   <table>
     <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
@@ -123,6 +124,13 @@
     <tbody id="video-rows"></tbody>
   </table>
   <p class="muted">Uploads and Arinx AI scenes can be removed here. The seeded sample catalog has been removed.</p>
+
+  <h2>Series playlists</h2>
+  <table>
+    <thead><tr><th>Series</th><th>Creator</th><th>Episodes</th><th>Created</th><th>Actions</th></tr></thead>
+    <tbody id="series-rows"></tbody>
+  </table>
+  <p class="muted">Deleting a series removes its playlist only — the videos stay in Streams.</p>
 
   <h2>Recent comments</h2>
   <table>
@@ -153,7 +161,8 @@ let me = null;
 async function loadOverview() {
   const d = await api('admin/overview');
   $('#counts').innerHTML = [
-    ['users','Users'],['suspended','Suspended'],['videos','Videos'],['takenDown','Taken down'],['aiVideos','AI scenes'],['comments','Comments'],['subscriptions','Subscriptions']
+    ['users','Users'],['suspended','Suspended'],['videos','Videos'],['takenDown','Taken down'],['aiVideos','AI scenes'],['comments','Comments'],['subscriptions','Subscriptions'],
+    ['posts','Posts'],['series','Series'],['warnings','Warnings']
   ].map(([k, label]) => `<div class="card"><b>${esc(d.counts[k] ?? 0)}</b><span>${label}</span></div>`).join('');
 }
 
@@ -170,6 +179,7 @@ async function loadUsers(q = '') {
     if (owner && canManage) actions += u.role === 'admin'
       ? `<button data-role="user" data-id="${esc(u.id)}">Demote</button>`
       : `<button data-role="admin" data-id="${esc(u.id)}">Make admin</button>`;
+    if (canManage) actions += `<button data-warn="${esc(u.id)}">Warn</button>`;
     if (canManage) actions += active
       ? `<button data-restore="${esc(u.id)}">Restore</button>`
       : `<button data-suspend="${esc(u.id)}">Suspend</button>`;
@@ -199,7 +209,15 @@ async function loadComments() {
   ).join('') || '<tr><td colspan="4" class="muted">No comments yet.</td></tr>';
 }
 
-const refresh = async () => { await Promise.all([loadOverview(), loadUsers($('#user-search').value), loadVideos(), loadComments()]); };
+async function loadSeries() {
+  const d = await api('admin/series');
+  const owner = me.role === 'owner';
+  $('#series-rows').innerHTML = d.series.map(s =>
+    `<tr><td><b>${esc(s.title)}</b><br><span class="muted">${esc(s.description || s.category)}</span></td><td>${nameWithMark(s.author, s.authorRole)}<br><span class="muted">${esc(s.authorEmail)}</span></td><td>${esc(s.episodeCount)}</td><td>${fmtDate(s.createdAt)}</td><td>${owner ? `<button class="danger" data-del-series="${esc(s.id)}">Delete series</button>` : '<span class="muted">Owner only</span>'}</td></tr>`
+  ).join('') || '<tr><td colspan="5" class="muted">No series yet.</td></tr>';
+}
+
+const refresh = async () => { await Promise.all([loadOverview(), loadUsers($('#user-search').value), loadVideos(), loadSeries(), loadComments()]); };
 
 document.addEventListener('click', async event => {
   const t = event.target.closest('button');
@@ -209,15 +227,27 @@ document.addEventListener('click', async event => {
       if (!confirm(`Change this account's role to ${t.dataset.role}?`)) return;
       await api(`admin/users/${t.dataset.id}/role`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({role: t.dataset.role})});
       toast('Role updated.');
+    } else if (t.dataset.warn) {
+      const message = $('#mod-message').value.trim();
+      if (!message) { toast('Type a warning message first.'); return; }
+      await api(`admin/users/${t.dataset.warn}/warn`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({message})});
+      toast('Warning sent to the user.');
+    } else if (t.dataset.delSeries) {
+      if (!confirm('Delete this series and its episode list? The videos stay in Streams.')) return;
+      await api(`admin/series/${t.dataset.delSeries}`, {method:'DELETE'});
+      toast('Series deleted.');
     } else if (t.dataset.delete) {
       if (!confirm('Delete this account and ALL of its uploads, comments, likes and subscriptions? This cannot be undone.')) return;
+      const message = $('#mod-message').value.trim();
+      if (message) await api(`admin/users/${t.dataset.delete}/warn`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({message})});
       await api(`admin/users/${t.dataset.delete}`, {method:'DELETE'});
       toast('Account deleted.');
     } else if (t.dataset.suspend) {
       const duration = $('#suspend-duration').value || '24h';
       const label = $('#suspend-duration').selectedOptions[0]?.textContent || duration;
       if (!confirm(`Suspend this account for ${label}? All of their sessions will end immediately.`)) return;
-      await api(`admin/users/${t.dataset.suspend}/suspend`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({duration})});
+      const message = $('#mod-message').value.trim();
+      await api(`admin/users/${t.dataset.suspend}/suspend`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({duration, message})});
       toast('Account suspended.');
     } else if (t.dataset.restore) {
       await api(`admin/users/${t.dataset.restore}/restore`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});

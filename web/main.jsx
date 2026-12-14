@@ -1,11 +1,11 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  Bookmark, Clapperboard, Command, Compass, LayoutDashboard, LogOut, MessageCircle, Moon, Plus,
+  Bell, Bookmark, Clapperboard, Command, Compass, LayoutDashboard, LogOut, MessageCircle, Moon, Plus,
   Search, Shield, Sparkles, Sun, UploadCloud, UserRound
 } from 'lucide-react';
 import catalog from './catalog.json';
-import {api, cx, mergeVideos, post, read, write} from './lib.js';
+import {api, cx, mergeVideos, post, read, timeAgo, write} from './lib.js';
 import {Avatar, Logo, RoleBadge, Toasts} from './components.jsx';
 import {AuthModal, CommandPalette, UploadModal} from './overlays.jsx';
 import {Library, SearchPage, Shorts} from './pages.jsx';
@@ -42,6 +42,8 @@ function App() {
   const [mode, setMode] = useState(() => readRoute().mode || read('arinx.mode', 'streams'));
   const [seriesList, setSeriesList] = useState([]);
   const [postsList, setPostsList] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [seriesOpen, setSeriesOpen] = useState(false);
   const [myList, setMyList] = useState(() => read('arinx.myList', []));
   const [user, setUser] = useState(undefined);
@@ -61,6 +63,7 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const searchRef = useRef(null);
   const menuRef = useRef(null);
+  const notifRef = useRef(null);
 
   const videos = useMemo(() => mergeVideos(managed, catalog), [managed]);
   const maxMB = health?.uploadLimitMB || 16;
@@ -83,6 +86,9 @@ function App() {
   const loadPosts = useCallback(async () => {
     try { const data = await api('posts'); setPostsList(data.posts || []); } catch { /* keep empty */ }
   }, []);
+  const loadNotifications = useCallback(async () => {
+    try { const data = await api('notifications'); setNotifications(data.notifications || []); } catch { /* keep empty */ }
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -91,8 +97,15 @@ function App() {
     api('videos').then(data => alive && setManaged(data.videos || [])).catch(() => {});
     api('series').then(data => alive && setSeriesList(data.series || [])).catch(() => {});
     api('posts').then(data => alive && setPostsList(data.posts || [])).catch(() => {});
+    api('notifications').then(data => alive && setNotifications(data.notifications || [])).catch(() => {});
     return () => { alive = false; };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = setInterval(loadNotifications, 30000);
+    return () => clearInterval(timer);
+  }, [user, loadNotifications]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -142,6 +155,13 @@ function App() {
     return () => document.removeEventListener('pointerdown', onClick);
   }, [menuOpen]);
 
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onClick = event => { if (!notifRef.current?.contains(event.target)) setNotifOpen(false); };
+    document.addEventListener('pointerdown', onClick);
+    return () => document.removeEventListener('pointerdown', onClick);
+  }, [notifOpen]);
+
   const go = useCallback(next => {
     if (next?.openAuth) { setAuthOpen(true); return; }
     const picked = !next ? {page: 'home'} : typeof next === 'string' ? {page: next} : next.id && !next.page ? {page: 'watch', id: next.id} : next;
@@ -173,6 +193,14 @@ function App() {
       return next;
     });
   }, []);
+
+  const unread = notifications.filter(item => !item.read).length;
+  const readNotification = async id => {
+    try { await post(`notifications/${id}/read`); loadNotifications(); } catch { /* ignore */ }
+  };
+  const readAllNotifications = async () => {
+    try { await post('notifications/read-all'); setNotifOpen(false); loadNotifications(); } catch { /* ignore */ }
+  };
 
   const openVideo = useCallback(video => {
     go({page: 'watch', id: video.id});
@@ -289,6 +317,22 @@ function App() {
             <button type="button" className="key-btn" onClick={() => setPaletteOpen(true)} aria-label="Open command palette"><Command size={13} />K</button>
           </form>
           <div className="topbar-actions">
+            {user && (
+              <div className="notif-wrap" ref={notifRef}>
+                <button className="icon-btn ghost notif-btn" onClick={() => setNotifOpen(value => !value)} aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} title="Notifications"><Bell size={18} />{unread > 0 && <span className="notif-count">{unread}</span>}</button>
+                {notifOpen && (
+                  <div className="notif-pop glass">
+                    <div className="notif-head"><b>Notifications</b>{unread > 0 && <button onClick={readAllNotifications}>Mark all read</button>}</div>
+                    {notifications.length ? notifications.map(item => (
+                      <button key={item.id} className={cx('notif-item', !item.read && 'unread')} onClick={() => readNotification(item.id)}>
+                        <span className={cx('notif-dot', item.type)} />
+                        <span><b>{item.title}</b><small>{item.body}</small><em>{timeAgo(item.createdAt) || 'Just now'}</em></span>
+                      </button>
+                    )) : <div className="notif-empty">No messages yet.</div>}
+                  </div>
+                )}
+              </div>
+            )}
             <button className="icon-btn ghost ai-btn" onClick={() => go({page: 'ai'})} aria-label="Arinx AI" title="Arinx AI"><Sparkles size={18} /></button>
             <button className="icon-btn ghost" onClick={() => setPaletteOpen(true)} aria-label="Command palette"><Command size={18} /></button>
             <button className="btn btn-primary publish-btn" onClick={() => (user ? setUploadOpen(true) : setAuthOpen(true))}><UploadCloud size={16} /><span>Publish</span></button>

@@ -304,6 +304,22 @@ function mapManagedVideo(v) {
     license: provider === 'external' ? 'Published from an external source' : provider === 'arinx-ai' ? 'Made with ARINX AI · keyless Kilo model' : 'Uploaded by creator'
   };
 }
+async function resolveImageUrl(db, raw) {
+  const text = String(raw || '').trim();
+  const local = text.match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
+  if (local) {
+    const row = await db.prepare('SELECT 1 FROM post_images WHERE id=?').bind(local[1]).first();
+    return row ? text : '';
+  }
+  return normalizeUrl(text)?.toString() || '';
+}
+function mapNotification(n) {
+  return {id: n.id, type: n.type, title: n.title, body: n.body, read: !!n.read, createdAt: n.created_at};
+}
+async function notifyUser(db, userId, type, title, message) {
+  await db.prepare('INSERT INTO notifications (id,user_id,type,title,body,read,created_at) VALUES (?,?,?,?,?,0,?)')
+    .bind(crypto.randomUUID(), userId, type, title.slice(0, 120), message.slice(0, 1000), Date.now()).run();
+}
 function mapPost(p) {
   return {
     id: p.id, body: p.body, userId: p.user_id || p.userId,
@@ -820,13 +836,8 @@ export async function onRequest({request:req, env}) {
       const body = await req.json();
       const text = CLEAN(body.body).slice(0, 2000);
       const linkUrl = normalizeUrl(body.linkUrl)?.toString() || '';
-      const rawImage = String(body.imageUrl || '').trim();
-      const localImage = rawImage.match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
-      let imageUrl = '';
-      if (localImage) {
-        if (!await db.prepare('SELECT 1 FROM post_images WHERE id=?').bind(localImage[1]).first()) return fail('That image is no longer available.');
-        imageUrl = rawImage;
-      } else imageUrl = normalizeUrl(rawImage)?.toString() || '';
+      const imageUrl = await resolveImageUrl(db, body.imageUrl);
+      if (body.imageUrl && !imageUrl) return fail('That image is no longer available.');
       if (!text && !imageUrl) return fail('Write something or attach an image.');
       const id = crypto.randomUUID();
       const createdAt = Date.now();
@@ -842,7 +853,10 @@ export async function onRequest({request:req, env}) {
       if (row.user_id !== user.id && !isAdmin(user)) return fail('You can only delete your own posts.', 403);
       await db.prepare('DELETE FROM posts WHERE id=?').bind(postMatch[1]).run();
       const localImage = String(row.image_url || '').match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
-      if (localImage) await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
+      if (localImage) {
+        const usedBySeries = await db.prepare('SELECT 1 FROM series WHERE art_url=?').bind(`/api/post-image/${localImage[1]}`).first();
+        if (!usedBySeries) await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
+      }
       return json({ok: true});
     }
 
@@ -871,7 +885,7 @@ export async function onRequest({request:req, env}) {
       if (!title) return fail('Give your series a title.');
       const description = CLEAN(body.description).slice(0, 2000);
       const category = CATEGORIES.includes(body.category) ? body.category : 'Entertainment';
-      const artUrl = normalizeUrl(body.artUrl)?.toString() || '';
+      const artUrl = await resolveImageUrl(db, body.artUrl);
       const id = crypto.randomUUID(), now = Date.now();
       await db.prepare('INSERT INTO series (id,user_id,title,description,category,art_url,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
         .bind(id, user.id, title, description, category, artUrl, now, now).run();
@@ -923,6 +937,37 @@ export async function onRequest({request:req, env}) {
       await db.prepare('DELETE FROM series WHERE id=?').bind(s.id).run();
       return json({ok: true});
     }
+    const coverMatch = path.match(/^series\/([^/]+)\/cover$/);
+    if (coverMatch && method === 'POST') {
+      if (!user) return fail('Sign in to manage a series.', 401);
+      const s = await db.prepare('SELECT id,user_id FROM series WHERE id=?').bind(coverMatch[1]).first();
+      if (!s) return fail('Series not found.', 404);
+      if (s.user_id !== user.id && !isAdmin(user)) return fail('Only the series creator or an admin can change the cover.', 403);
+      const body = await req.json();
+      const artUrl = await resolveImageUrl(db, body.imageUrl);
+      if (body.imageUrl && !artUrl) return fail('That image is no longer available.');
+      await db.prepare('UPDATE series SET art_url=?,updated_at=? WHERE id=?').bind(artUrl, Date.now(), s.id).run();
+      return json({ok: true, artUrl});
+    }
+
+    if (path === 'notifications' && method === 'GET') {
+      if (!user) return json({notifications: []});
+      const rows = (await db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 50').bind(user.id).all()).results;
+      return json({notifications: rows.map(mapNotification)});
+    }
+    if (path === 'notifications/read-all' && method === 'POST') {
+      if (!user) return fail('Sign in to continue.', 401);
+      await db.prepare('UPDATE notifications SET read=1 WHERE user_id=?').bind(user.id).run();
+      return json({ok: true});
+    }
+    const notificationMatch = path.match(/^notifications\/([^/]+)\/read$/);
+    if (notificationMatch && method === 'POST') {
+      if (!user) return fail('Sign in to continue.', 401);
+      const row = await db.prepare('SELECT id FROM notifications WHERE id=? AND user_id=?').bind(notificationMatch[1], user.id).first();
+      if (!row) return fail('Notification not found.', 404);
+      await db.prepare('UPDATE notifications SET read=1 WHERE id=?').bind(row.id).run();
+      return json({ok: true});
+    }
 
     if (path.startsWith('admin')) {
       if (!isAdmin(user)) return fail('Admin access required.', 403);
@@ -936,6 +981,7 @@ export async function onRequest({request:req, env}) {
           subscriptions: await count('SELECT COUNT(*) AS count FROM subscriptions'),
           posts: await count('SELECT COUNT(*) AS count FROM posts'),
           series: await count('SELECT COUNT(*) AS count FROM series'),
+          warnings: await count("SELECT COUNT(*) AS count FROM notifications WHERE type='warning'"),
           suspended: (await db.prepare('SELECT COUNT(*) AS count FROM users WHERE suspended=1 AND (suspended_until=0 OR suspended_until>?)').bind(Date.now()).first()).count,
           aiVideos: await count("SELECT COUNT(*) AS count FROM videos WHERE provider='arinx-ai'"),
           takenDown: (await db.prepare('SELECT COUNT(*) AS count FROM videos WHERE taken_down=1 AND (taken_down_until=0 OR taken_down_until>?)').bind(Date.now()).first()).count
@@ -954,6 +1000,19 @@ export async function onRequest({request:req, env}) {
           : await db.prepare(`SELECT ${columns} FROM users ORDER BY created_at DESC LIMIT 100`).all();
         return json({users: rows.results.map(u => ({...u, role: effectiveRole(u)}))});
       }
+      const warnMatch = path.match(/^admin\/users\/([^/]+)\/warn$/);
+      if (warnMatch && method === 'POST') {
+        const target = await db.prepare('SELECT id,name,email,role FROM users WHERE id=?').bind(warnMatch[1]).first();
+        if (!target) return fail('User not found.', 404);
+        target.role = effectiveRole(target);
+        const blocked = canManageTarget(user, target);
+        if (blocked) return fail(blocked, 403);
+        const body = await req.json();
+        const message = CLEAN(body.message).slice(0, 1000);
+        if (!message) return fail('Write a warning message first.');
+        await notifyUser(db, target.id, 'warning', 'Moderation warning', message);
+        return json({ok: true, userId: target.id});
+      }
       let m = path.match(/^admin\/users\/([^/]+)\/suspend$/);
       if (m && method === 'POST') {
         const id = m[1], body = await req.json();
@@ -965,6 +1024,8 @@ export async function onRequest({request:req, env}) {
         const parsed = parseDurationMinutes(body, user, 'suspension');
         if (parsed.error) return fail(parsed.error, 403);
         const until = parsed.forever ? 0 : Date.now() + parsed.minutes * 60000;
+        const message = CLEAN(body.message).slice(0, 1000);
+        if (message) await notifyUser(db, id, 'suspension', 'Account suspended', message);
         await db.prepare('UPDATE users SET suspended=1,suspended_until=? WHERE id=?').bind(until, id).run();
         await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
         return json({ok: true, id, suspendedUntil: until, forever: !!parsed.forever});
@@ -1019,6 +1080,7 @@ export async function onRequest({request:req, env}) {
           await db.prepare('DELETE FROM series WHERE id=?').bind(s.id).run();
         }
         await db.prepare('DELETE FROM subscriptions WHERE user_id=? OR creator_id=?').bind(id, id).run();
+        await db.prepare('DELETE FROM notifications WHERE user_id=?').bind(id).run();
         await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
         await db.prepare('DELETE FROM users WHERE id=?').bind(id).run();
         return json({ok: true});
@@ -1032,6 +1094,21 @@ export async function onRequest({request:req, env}) {
         if (user.role !== 'owner') return fail('Only the owner can delete comments.', 403);
         const result = await db.prepare('DELETE FROM comments WHERE id=?').bind(m[1]).run();
         if (result.meta && result.meta.changes === 0) return fail('Comment not found.', 404);
+        return json({ok: true});
+      }
+      if (path === 'admin/series' && method === 'GET') {
+        const rows = (await db.prepare(`SELECT s.id,s.title,s.description,s.category,s.art_url,s.user_id,s.created_at AS createdAt,u.name,u.email,u.role AS authorRole,
+          (SELECT COUNT(*) FROM series_episodes se WHERE se.series_id=s.id) AS episodeCount
+          FROM series s JOIN users u ON u.id=s.user_id ORDER BY s.created_at DESC LIMIT 100`).all()).results;
+        return json({series: rows.map(s => ({id: s.id, title: s.title, description: s.description, category: s.category, artUrl: s.art_url || '', userId: s.user_id, author: s.name, authorEmail: s.email, authorRole: effectiveRole(s), episodeCount: s.episodeCount, createdAt: s.createdAt}))});
+      }
+      const adminSeries = path.match(/^admin\/series\/([^/]+)$/);
+      if (adminSeries && method === 'DELETE') {
+        if (user.role !== 'owner') return fail('Only the owner can delete series.', 403);
+        const s = await db.prepare('SELECT id FROM series WHERE id=?').bind(adminSeries[1]).first();
+        if (!s) return fail('Series not found.', 404);
+        await db.prepare('DELETE FROM series_episodes WHERE series_id=?').bind(s.id).run();
+        await db.prepare('DELETE FROM series WHERE id=?').bind(s.id).run();
         return json({ok: true});
       }
       if (path === 'admin/videos' && method === 'GET') {

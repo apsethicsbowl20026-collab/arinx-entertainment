@@ -1,18 +1,19 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
-  ArrowLeft, Bookmark, Check, Clapperboard, Film, Play, Plus, Sparkles, Trash2
+  ArrowLeft, Bookmark, Check, Clapperboard, Film, ImagePlus, Play, Plus, Sparkles, Trash2, X
 } from 'lucide-react';
-import {api, CATEGORIES, cx, fmtDuration, post, thumbGradient, timeAgo, wideThumb} from './lib.js';
+import {api, CATEGORIES, cx, fmtDuration, post, thumbGradient, timeAgo, uploadImage, wideThumb} from './lib.js';
 import {Avatar, EmptyState, RoleBadge} from './components.jsx';
 
-const artStyle = item => !item?.thumb ? {backgroundImage: thumbGradient(item?.title || 'ARINX')} : undefined;
+const coverOf = item => item?.artUrl || item?.thumb || '';
+const artStyle = item => !coverOf(item) ? {backgroundImage: thumbGradient(item?.title || 'ARINX')} : undefined;
 const canManage = (item, user) => !!user && (!!item?.userId && item.userId === user.id || ['owner', 'admin'].includes(user.role || user.panel));
 
 function SeriesCard({item, onOpen}) {
   return (
     <button className="nx-card" onClick={() => onOpen(item)}>
       <span className="nx-card-art" style={artStyle(item)}>
-        {item.thumb && <img src={item.thumb} alt="" loading="lazy" />}
+        {coverOf(item) && <img src={coverOf(item)} alt="" loading="lazy" />}
         <span className="nx-card-count"><Film size={12} />{item.episodeCount || 0} ep</span>
         <span className="nx-card-play"><Play size={18} fill="currentColor" /></span>
       </span>
@@ -66,7 +67,7 @@ export function SeriesHome({series, videos, myList, onToggleList, onOpen, onNavi
   return (
     <div className="nx-home">
       <section className="nx-hero" style={artStyle(featured)}>
-        {featured.thumb && <img className="nx-hero-art" src={wideThumb({thumb: featured.thumb})} alt="" />}
+        {coverOf(featured) && <img className="nx-hero-art" src={featured.artUrl || wideThumb({thumb: featured.thumb})} alt="" />}
         <span className="nx-hero-veil" />
         <div className="nx-hero-copy">
           <span className="hero-tag"><Sparkles size={13} />Featured series</span>
@@ -116,7 +117,7 @@ export function SeriesDetail({id, videos, user, myList, onToggleList, onOpen, on
 
   const {series, episodes} = data;
   const manage = canManage(series, user);
-  const art = episodes.find(e => e.thumb) || series;
+  const art = series.artUrl ? {thumb: series.artUrl} : (episodes.find(e => e.thumb) || series);
   const first = episodes[0];
 
   const addEpisode = async event => {
@@ -137,6 +138,18 @@ export function SeriesDetail({id, videos, user, myList, onToggleList, onOpen, on
       await api(`series/${id}/episodes/${video.id}`, {method: 'DELETE'});
       notify?.('Episode removed'); load(); onChange?.();
     } catch (err) { notify?.(err.message || 'Could not remove the episode', 'error'); }
+  };
+  const changeCover = async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type) || file.size > 6 * 1048576) { notify?.('Choose an image under 6 MB', 'error'); return; }
+    setBusy(true);
+    try {
+      const uploaded = await uploadImage(file);
+      await post(`series/${id}/cover`, {imageUrl: uploaded.url});
+      notify?.('Series cover updated'); load(); onChange?.();
+    } catch (err) { notify?.(err.message || 'Could not update the cover', 'error'); }
+    finally { setBusy(false); }
   };
   const deleteSeries = async () => {
     if (!window.confirm(`Delete the series "${series.title}"? Videos stay in Streams.`)) return;
@@ -198,6 +211,10 @@ export function SeriesDetail({id, videos, user, myList, onToggleList, onOpen, on
             <div className="field-control"><input value={episodeTitle} onChange={event => setEpisodeTitle(event.target.value)} placeholder="Episode title (optional)" aria-label="Episode title" /></div>
             <button className="btn btn-primary" type="submit" disabled={busy || !videoId}><Plus size={16} />{busy ? 'Adding…' : 'Add episode'}</button>
           </form>
+          <div className="cover-change">
+            <label className="btn btn-glass"><ImagePlus size={15} />Change cover<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={changeCover} hidden /></label>
+            {series.artUrl ? <button className="text-btn" onClick={async () => { await post(`series/${id}/cover`, {imageUrl: ''}); notify?.('Cover removed'); load(); }}>Remove cover</button> : <span className="destination-hint">Add a thumbnail so this series looks like a title in the row.</span>}
+          </div>
           <button className="btn btn-glass danger" onClick={deleteSeries}><Trash2 size={15} />Delete series</button>
         </section>
       )}
@@ -209,8 +226,21 @@ export function SeriesModal({open, onClose, onCreated, notify}) {
   const [form, setForm] = useState({title: '', description: '', category: 'Entertainment', artUrl: ''});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [coverPreview, setCoverPreview] = useState('');
   if (!open) return null;
   const update = key => event => setForm(current => ({...current, [key]: event.target.value}));
+  const chooseCover = async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type) || file.size > 6 * 1048576) { setError('Choose a JPG, PNG, WEBP or GIF under 6 MB.'); return; }
+    setBusy(true); setError('');
+    try {
+      const uploaded = await uploadImage(file);
+      setCoverPreview(URL.createObjectURL(file));
+      setForm(current => ({...current, artUrl: uploaded.url}));
+    } catch (err) { setError(err.message || 'Could not upload that cover.'); }
+    finally { setBusy(false); }
+  };
   const submit = async event => {
     event.preventDefault();
     setBusy(true); setError('');
@@ -219,6 +249,7 @@ export function SeriesModal({open, onClose, onCreated, notify}) {
       notify?.('Series created — add your episodes');
       onCreated?.(created);
       setForm({title: '', description: '', category: 'Entertainment', artUrl: ''});
+      setCoverPreview('');
       onClose?.();
     } catch (err) { setError(err.message || 'Could not create the series.'); }
     finally { setBusy(false); }
@@ -232,7 +263,14 @@ export function SeriesModal({open, onClose, onCreated, notify}) {
           <label className="field"><span>Description</span><div className="field-control"><textarea value={form.description} onChange={update('description')} maxLength={2000} placeholder="What is this series about?" /></div></label>
           <div className="field-grid">
             <label className="field"><span>Category</span><div className="field-control"><select value={form.category} onChange={update('category')}>{CATEGORIES.filter(c => c !== 'All').map(c => <option key={c}>{c}</option>)}</select></div></label>
-            <label className="field"><span>Cover image URL <em>optional</em></span><div className="field-control"><input value={form.artUrl} onChange={update('artUrl')} placeholder="https://…" /></div></label>
+            <div className="field">
+              <span>Cover art <em>optional</em></span>
+              <div className="cover-picker">
+                <label className="btn btn-glass cover-btn"><ImagePlus size={15} />Upload{form.artUrl ? ' new' : ''}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={chooseCover} hidden /></label>
+                {coverPreview && <button type="button" className="cover-thumb" title="Remove cover" onClick={() => { setCoverPreview(''); setForm(current => ({...current, artUrl: ''})); }}><img src={coverPreview} alt="Cover preview" /><X size={13} /></button>}
+                <input value={form.artUrl} onChange={update('artUrl')} placeholder="or paste an image URL" />
+              </div>
+            </div>
           </div>
           {error && <div className="form-error">{error}</div>}
           <div className="modal-actions"><button type="button" className="btn btn-glass" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={busy || !form.title.trim()}><Sparkles size={16} />{busy ? 'Creating…' : 'Create series'}</button></div>
