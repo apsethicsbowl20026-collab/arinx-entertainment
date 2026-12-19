@@ -60,7 +60,7 @@ export function Home({videos, progress, saved, onOpen, onNavigate, onUpload, use
                 <i key={index} style={{'--h': `${16 + ((index * 37) % 72)}%`, '--d': `${(index % 11) * 0.09}s`}} />
               ))}
             </div>
-            <p>Chunked database storage keeps uploads playable without extra cloud services.</p>
+            <p>R2 stores every video file while D1 keeps titles, comments and metadata as text only.</p>
           </div>
           <button className="glass hero-tile" onClick={onUpload}>
             <span className="tile-icon"><UploadCloud size={19} /></span>

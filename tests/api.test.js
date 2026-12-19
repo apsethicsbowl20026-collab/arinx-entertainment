@@ -15,7 +15,7 @@ test('returns 404 for unknown API paths',async()=>{const r=await call('unknown',
 test('account, social and upload flows work with D1 and R2 bindings', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const objects=new Map();
   const MEDIA={async put(key,body){objects.set(key,body)},async get(key){const data=objects.get(key);return data?{body:data,size:data.byteLength}:null},async delete(key){objects.delete(key)}};
@@ -40,7 +40,7 @@ test('account, social and upload flows work with D1 and R2 bindings', async()=>{
 test('admin endpoints enforce roles and manage members', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=async(name,email)=>{const r=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name,email,password:'a-strong-password'})},env);assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0]};
@@ -63,7 +63,7 @@ test('admin endpoints enforce roles and manage members', async()=>{
 test('uploads are stored in D1 chunks and streamed with range support when R2 is absent', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name:'Chunk Creator',email:'chunks@example.com',password:'a-strong-password'})},env);
@@ -89,7 +89,7 @@ test('uploads are stored in D1 chunks and streamed with range support when R2 is
 test('publishes external video links without storing media', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name:'Link Creator',email:'links@example.com',password:'a-strong-password'})},env);
@@ -108,7 +108,7 @@ test('publishes external video links without storing media', async()=>{
 test('owners manage roles and deletions while admins can only suspend members', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=async(name,email)=>{const r=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name,email,password:'a-strong-password'})},env);assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0]};
@@ -153,7 +153,7 @@ test('owners manage roles and deletions while admins can only suspend members', 
 test('Arinx AI creates a playable artifact through keyless Kilo', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const originalFetch=globalThis.fetch;
@@ -177,7 +177,7 @@ test('Arinx AI creates a playable artifact through keyless Kilo', async()=>{
 test('Arinx AI exposes models and accepts BYOK provider selection', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const originalFetch=globalThis.fetch, seen=[];
@@ -201,7 +201,7 @@ test('Arinx AI exposes models and accepts BYOK provider selection', async()=>{
 test('Arinx AI streams live Kilo output and takedowns hide videos temporarily', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
-  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const sql=new DatabaseSync(':memory:'); sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values) || null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const register=async(name,email)=>{const r=await call('auth',{method:'POST',headers:{Origin:'https://example.com','Content-Type':'application/json'},body:JSON.stringify({action:'register',name,email,password:'a-strong-password'})},env);assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0]};
@@ -242,7 +242,7 @@ test('Streams posts and Series playlists work with owner moderation', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
   const sql=new DatabaseSync(':memory:');
-  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values)||null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const jsonHeaders={Origin:'https://example.com','Content-Type':'application/json'};
@@ -277,7 +277,7 @@ test('posts support uploaded images with text', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
   const sql=new DatabaseSync(':memory:');
-  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values)||null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const reg=await call('posts/image',{method:'POST',headers:{Origin:'https://example.com',Cookie:'arinx_session=image-user'}},env);
@@ -304,7 +304,7 @@ test('owner can warn users and delete series from the console', async()=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFileSync}=await import('node:fs');
   const sql=new DatabaseSync(':memory:');
-  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
   const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values)||null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
   const env={DB};
   const headers={'Content-Type':'application/json',Origin:'https://example.com'};
@@ -325,5 +325,62 @@ test('owner can warn users and delete series from the console', async()=>{
   const removed=await call(`admin/series/${series.id}`,{method:'DELETE',headers:{Origin:'https://example.com',Cookie:ownerCookie}},env);
   assert.equal(removed.status,200);
   assert.equal((await (await call('admin/series',{headers:{Cookie:ownerCookie}},env)).json()).series.length,0);
+  sql.close();
+});
+
+test('R2 holds every binary and D1 keeps text only', async()=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {readFileSync}=await import('node:fs');
+  const sql=new DatabaseSync(':memory:');
+  sql.exec(['migrations/0001_initial.sql','migrations/0002_admin_role.sql','migrations/0003_media_and_imports.sql','migrations/0004_suspensions_and_ai.sql','migrations/0005_video_takedowns.sql','migrations/0006_posts_and_series.sql','migrations/0007_upload_kinds_and_post_images.sql','migrations/0008_notifications.sql','migrations/0009_r2_object_keys.sql'].map(f=>readFileSync(f,'utf8')).join('\n'));
+  const DB={prepare(query){const bound=(values=[])=>({async first(){return sql.prepare(query).get(...values)||null},async all(){return {results:sql.prepare(query).all(...values)}},async run(){sql.prepare(query).run(...values);return {success:true}}});return {...bound(),bind(...values){return bound(values)}}}};
+  const objects=new Map();
+  const MEDIA={
+    async put(key,body,options){objects.set(key,{body,type:options?.httpMetadata?.contentType||''})},
+    async get(key){const row=objects.get(key);return row?{body:row.body,size:row.body.byteLength??row.body.size}:null},
+    async delete(key){objects.delete(key)}
+  };
+  const env={DB,MEDIA};
+  const jsonHeaders={'Content-Type':'application/json',Origin:'https://example.com'};
+  const reg=await call('auth',{method:'POST',headers:jsonHeaders,body:JSON.stringify({action:'register',name:'R2 Creator',email:'r2@example.com',password:'a-strong-password'})},env);
+  const cookie=reg.headers.get('set-cookie').split(';')[0];
+  const form=new FormData();
+  form.append('file',new File([new Uint8Array([9,8,7,6])],'clip.mp4',{type:'video/mp4'}));
+  form.append('title','R2 clip');
+  form.append('category','Technology');
+  form.append('poster',new File([new Uint8Array([5,5,5])],'poster.png',{type:'image/png'}));
+  const uploaded=await call('upload',{method:'POST',headers:{Origin:'https://example.com',Cookie:cookie},body:form},env);
+  assert.equal(uploaded.status,201);
+  const {id,storage}=await uploaded.json();
+  assert.equal(storage,'r2');
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM media_chunks').get().n,0);
+  const video=sql.prepare('SELECT object_key FROM videos WHERE id=?').get(id);
+  assert.equal(video.object_key,`videos/${id}`);
+  assert.equal(objects.has(`videos/${id}`),true);
+  const thumb=sql.prepare('SELECT object_key,bytes FROM video_thumbs WHERE video_id=?').get(id);
+  assert.equal(thumb.object_key,`thumbs/${id}`);
+  assert.equal(thumb.bytes,null);
+  assert.equal((await call(`thumb/${id}`,{},env)).status,200);
+  const media=await call(`media/${id}`,{},env);
+  assert.equal(media.status,200);
+  assert.deepEqual([...new Uint8Array(await media.arrayBuffer())],[9,8,7,6]);
+  const imageForm=new FormData();
+  imageForm.append('file',new File([new Uint8Array([1,1,2,2])],'pic.png',{type:'image/png'}));
+  const imageUp=await call('posts/image',{method:'POST',headers:{Origin:'https://example.com',Cookie:cookie},body:imageForm},env);
+  assert.equal(imageUp.status,201);
+  const image=await imageUp.json();
+  const imageId=image.url.split('/').pop();
+  const stored=sql.prepare('SELECT object_key,bytes FROM post_images WHERE id=?').get(imageId);
+  assert.equal(stored.object_key,`images/${imageId}`);
+  assert.equal(stored.bytes,null);
+  assert.equal((await call(image.url.slice(5),{},env)).status,200);
+  const made=await call('posts',{method:'POST',headers:{...jsonHeaders,Cookie:cookie},body:JSON.stringify({body:'R2 image',imageUrl:image.url})},env);
+  assert.equal(made.status,201);
+  await call(`posts/${(await made.json()).id}`,{method:'DELETE',headers:{Origin:'https://example.com',Cookie:cookie}},env);
+  assert.equal(objects.has(`images/${imageId}`),false);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM post_images').get().n,0);
+  const health=await (await call('health',{},env)).json();
+  assert.equal(health.storage,'r2');
+  assert.equal(health.r2,true);
   sql.close();
 });

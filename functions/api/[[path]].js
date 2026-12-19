@@ -19,6 +19,20 @@ const CATEGORIES = ['Entertainment','Animation','Movies','Science','Gaming','Mus
 const R2_UPLOAD_LIMIT = 50 * 1024 * 1024;
 const D1_UPLOAD_LIMIT = 16 * 1024 * 1024;
 const CHUNK_SIZE = 512 * 1024;
+const MEDIA_KEYS = {
+  video: id => `videos/${id}`,
+  thumb: id => `thumbs/${id}`,
+  image: id => `images/${id}`
+};
+const r2Ready = env => !!env.MEDIA;
+async function putObject(env, key, body, contentType) {
+  await env.MEDIA.put(key, body, {httpMetadata: {contentType, cacheControl: 'public, max-age=31536000, immutable'}});
+}
+async function dropObject(env, key) {
+  if (!env.MEDIA || !key) return;
+  try { await env.MEDIA.delete(key); }
+  catch (error) { console.error('R2 delete failed for', key, error); }
+}
 const AI_MODEL = 'kilo-auto/free';
 const KILO_ENDPOINT = 'https://api.kilo.ai/api/gateway/chat/completions';
 const KILO_MODELS_ENDPOINT = 'https://api.kilo.ai/api/gateway/models';
@@ -411,10 +425,8 @@ async function storeChunks(db, id, file) {
 async function deleteVideoCascade(db, env, id) {
   const video = await db.prepare('SELECT id,object_key FROM videos WHERE id=?').bind(id).first();
   if (!video) return false;
-  if (env.MEDIA && video.object_key) {
-    try { await env.MEDIA.delete(video.object_key); }
-    catch (error) { console.error('R2 delete failed for', video.object_key, error); }
-  }
+  await dropObject(env, video.object_key);
+  await dropObject(env, MEDIA_KEYS.thumb(id));
   await db.prepare('DELETE FROM media_chunks WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM video_thumbs WHERE video_id=?').bind(id).run();
   await db.prepare('DELETE FROM ai_artifacts WHERE video_id=?').bind(id).run();
@@ -433,12 +445,17 @@ export async function onRequest({request:req, env}) {
   }
   const db = env.DB;
   if (path === 'health' && (method === 'GET' || method === 'HEAD')) {
+    const r2 = r2Ready(env);
     const health = {
       ok: true,
-      bindings: {db: !!db, media: !!env.MEDIA},
+      bindings: {db: !!db, media: r2},
       database: db ? 'ok' : 'not-configured',
-      storage: env.MEDIA ? 'r2' : 'd1',
-      uploadLimitMB: Math.floor((env.MEDIA ? R2_UPLOAD_LIMIT : D1_UPLOAD_LIMIT) / 1048576),
+      storage: r2 ? 'r2' : 'd1',
+      r2,
+      storageNote: r2
+        ? 'Videos and images are stored in R2; D1 holds text and metadata only.'
+        : 'R2 is not enabled on this Cloudflare account yet, so uploads temporarily fall back to D1. Enable R2, bind it as MEDIA, and redeploy to finish the split.',
+      uploadLimitMB: Math.floor((r2 ? R2_UPLOAD_LIMIT : D1_UPLOAD_LIMIT) / 1048576),
       ai: {provider: 'kilo', model: AI_MODEL, keyless: true}
     };
     if (db) {
@@ -520,10 +537,16 @@ export async function onRequest({request:req, env}) {
       const id = path.slice(6);
       const taken = await db.prepare('SELECT taken_down,taken_down_until FROM videos WHERE id=?').bind(id).first();
       if (taken && activeTakedown(taken)) return fail('This video has been taken down.', 403);
-      const row = await db.prepare('SELECT content_type,bytes FROM video_thumbs WHERE video_id=?').bind(id).first();
+      const row = await db.prepare('SELECT content_type,bytes,object_key FROM video_thumbs WHERE video_id=?').bind(id).first();
       if (!row) return fail('Thumbnail not found.', 404);
+      const cached = {'Cache-Control': 'public, max-age=31536000, immutable'};
+      if (row.object_key && r2Ready(env)) {
+        const object = await env.MEDIA.get(row.object_key);
+        if (object) return new Response(object.body, {headers: {...cached, 'Content-Type': row.content_type || 'image/jpeg', 'Content-Length': String(object.size)}});
+      }
+      if (!row.bytes) return fail('Thumbnail not found.', 404);
       const bytes = new Uint8Array(row.bytes);
-      return new Response(bytes, {headers: {'Content-Type': row.content_type, 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'public, max-age=31536000, immutable'}});
+      return new Response(bytes, {headers: {...cached, 'Content-Type': row.content_type, 'Content-Length': String(bytes.byteLength)}});
     }
 
     if (path.startsWith('media/') && method === 'GET') {
@@ -535,7 +558,7 @@ export async function onRequest({request:req, env}) {
         if (v.embed_type === 'direct') return Response.redirect(safeUrl(v.source_url) || v.source_url, 302);
         return fail('This video plays from its original host.', 400);
       }
-      if (env.MEDIA && v.object_key) {
+      if (r2Ready(env) && v.object_key) {
         const object = await env.MEDIA.get(v.object_key, {range: req.headers});
         if (!object) return fail('Media not found.', 404);
         const headers = new Headers({'Content-Type': v.content_type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=3600'});
@@ -587,7 +610,8 @@ export async function onRequest({request:req, env}) {
 
     if (path === 'upload' && method === 'POST') {
       if (!user) return fail('Sign in to upload.', 401);
-      const limit = env.MEDIA ? R2_UPLOAD_LIMIT : D1_UPLOAD_LIMIT;
+      const r2 = r2Ready(env);
+      const limit = r2 ? R2_UPLOAD_LIMIT : D1_UPLOAD_LIMIT;
       const limitMb = Math.floor(limit / 1048576);
       const declared = Number(req.headers.get('Content-Length') || 0);
       if (declared > limit + 2 * 1024 * 1024) return fail(`Videos must be ${limitMb} MB or smaller.`, 413);
@@ -602,8 +626,8 @@ export async function onRequest({request:req, env}) {
         return fail(`Provide a title and an MP4, WebM or MOV video up to ${limitMb} MB.`, 400);
       }
       const id = crypto.randomUUID();
-      const provider = env.MEDIA ? 'r2' : 'd1';
-      const key = provider === 'r2' ? `videos/${id}` : '';
+      const provider = r2 ? 'r2' : 'd1';
+      const key = r2 ? MEDIA_KEYS.video(id) : '';
       const duration = Math.min(Math.max(Number(form.get('duration')) || 0, 0), 86400);
       const isShort = ['1', 'true', 'yes'].includes(String(form.get('isShort') || '').toLowerCase()) ? 1 : 0;
       const isLive = ['1', 'true', 'yes'].includes(String(form.get('isLive') || '').toLowerCase()) ? 1 : 0;
@@ -611,16 +635,19 @@ export async function onRequest({request:req, env}) {
         .bind(id, user.id, title, description, category, key, file.type, Date.now(), '', '', provider, duration, '', isShort, isLive)
         .run();
       try {
-        if (provider === 'r2') {
-          await env.MEDIA.put(key, await file.arrayBuffer(), {httpMetadata: {contentType: file.type}});
-        } else {
-          await storeChunks(db, id, file);
-        }
+        if (r2) await putObject(env, key, await file.arrayBuffer(), file.type);
+        else await storeChunks(db, id, file);
         const poster = form.get('poster');
         if (poster instanceof File && poster.size > 0 && poster.size <= 1_500_000 && POSTER_TYPES.has(poster.type)) {
           try {
-            await db.prepare('INSERT OR REPLACE INTO video_thumbs (video_id,content_type,bytes) VALUES (?,?,?)')
-              .bind(id, poster.type, new Uint8Array(await poster.arrayBuffer())).run();
+            if (r2) {
+              await putObject(env, MEDIA_KEYS.thumb(id), await poster.arrayBuffer(), poster.type);
+              await db.prepare('INSERT OR REPLACE INTO video_thumbs (video_id,content_type,bytes,object_key) VALUES (?,?,NULL,?)')
+                .bind(id, poster.type, MEDIA_KEYS.thumb(id)).run();
+            } else {
+              await db.prepare('INSERT OR REPLACE INTO video_thumbs (video_id,content_type,bytes) VALUES (?,?,?)')
+                .bind(id, poster.type, new Uint8Array(await poster.arrayBuffer())).run();
+            }
           } catch (error) { console.error('Poster store failed', error); }
         }
       } catch (error) {
@@ -815,16 +842,28 @@ export async function onRequest({request:req, env}) {
         return fail('Choose a JPG, PNG, WEBP or GIF image under 6 MB.');
       }
       const id = crypto.randomUUID();
-      await db.prepare('INSERT INTO post_images (id,content_type,bytes,created_at) VALUES (?,?,?,?)')
-        .bind(id, file.type, new Uint8Array(await file.arrayBuffer()), Date.now()).run();
+      if (r2Ready(env)) {
+        await putObject(env, MEDIA_KEYS.image(id), await file.arrayBuffer(), file.type);
+        await db.prepare('INSERT INTO post_images (id,content_type,bytes,created_at,object_key) VALUES (?,?,NULL,?,?)')
+          .bind(id, file.type, Date.now(), MEDIA_KEYS.image(id)).run();
+      } else {
+        await db.prepare('INSERT INTO post_images (id,content_type,bytes,created_at) VALUES (?,?,?,?)')
+          .bind(id, file.type, new Uint8Array(await file.arrayBuffer()), Date.now()).run();
+      }
       return json({id, url: `/api/post-image/${id}`}, 201);
     }
     if (path.startsWith('post-image/') && method === 'GET') {
       const id = path.slice('post-image/'.length);
-      const row = await db.prepare('SELECT content_type,bytes FROM post_images WHERE id=?').bind(id).first();
+      const row = await db.prepare('SELECT content_type,bytes,object_key FROM post_images WHERE id=?').bind(id).first();
       if (!row) return fail('Image not found.', 404);
+      const cached = {'Cache-Control': 'public, max-age=31536000, immutable'};
+      if (row.object_key && r2Ready(env)) {
+        const object = await env.MEDIA.get(row.object_key);
+        if (object) return new Response(object.body, {headers: {...cached, 'Content-Type': row.content_type || 'image/jpeg', 'Content-Length': String(object.size)}});
+      }
+      if (!row.bytes) return fail('Image not found.', 404);
       const bytes = new Uint8Array(row.bytes);
-      return new Response(bytes, {headers: {'Content-Type': row.content_type, 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'public, max-age=31536000, immutable'}});
+      return new Response(bytes, {headers: {...cached, 'Content-Type': row.content_type, 'Content-Length': String(bytes.byteLength)}});
     }
 
     if (path === 'posts' && method === 'GET') {
@@ -855,7 +894,11 @@ export async function onRequest({request:req, env}) {
       const localImage = String(row.image_url || '').match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
       if (localImage) {
         const usedBySeries = await db.prepare('SELECT 1 FROM series WHERE art_url=?').bind(`/api/post-image/${localImage[1]}`).first();
-        if (!usedBySeries) await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
+        if (!usedBySeries) {
+          const image = await db.prepare('SELECT object_key FROM post_images WHERE id=?').bind(localImage[1]).first();
+          await dropObject(env, image?.object_key);
+          await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
+        }
       }
       return json({ok: true});
     }
@@ -987,9 +1030,20 @@ export async function onRequest({request:req, env}) {
           takenDown: (await db.prepare('SELECT COUNT(*) AS count FROM videos WHERE taken_down=1 AND (taken_down_until=0 OR taken_down_until>?)').bind(Date.now()).first()).count
         };
         const storage = await db.prepare('SELECT COUNT(*) AS chunks, COALESCE(SUM(length(bytes)),0) AS bytes FROM media_chunks').first();
+        const images = await db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(length(bytes)),0) AS bytes FROM post_images WHERE object_key IS NULL').first();
+        const thumbs = await db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(length(bytes)),0) AS bytes FROM video_thumbs WHERE object_key IS NULL').first();
         const recentUsers = (await db.prepare('SELECT id,name,email,role,suspended,suspended_until AS suspendedUntil,created_at AS createdAt FROM users ORDER BY created_at DESC LIMIT 5').all()).results;
         const recentVideos = (await db.prepare('SELECT v.id,v.title,v.created_at AS createdAt,u.name FROM videos v JOIN users u ON u.id=v.user_id ORDER BY v.created_at DESC LIMIT 5').all()).results;
-        return json({counts, storage, recentUsers, recentVideos});
+        return json({
+          counts, storage, recentUsers, recentVideos,
+          media: {
+            mode: r2Ready(env) ? 'r2' : 'd1',
+            r2: r2Ready(env),
+            bucket: r2Ready(env) ? 'MEDIA binding active' : 'not bound',
+            d1Bytes: (storage.bytes || 0) + (images.bytes || 0) + (thumbs.bytes || 0),
+            d1Rows: (storage.chunks || 0) + (images.count || 0) + (thumbs.count || 0)
+          }
+        });
       }
       if (path === 'admin/users' && method === 'GET') {
         const q = (url.searchParams.get('q') || '').trim().toLowerCase();
@@ -1071,7 +1125,11 @@ export async function onRequest({request:req, env}) {
         const ownedPosts = (await db.prepare('SELECT id,image_url FROM posts WHERE user_id=?').bind(id).all()).results;
         for (const p of ownedPosts) {
           const localImage = String(p.image_url || '').match(/^\/api\/post-image\/([a-zA-Z0-9_-]+)$/);
-          if (localImage) await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
+          if (localImage) {
+            const image = await db.prepare('SELECT object_key FROM post_images WHERE id=?').bind(localImage[1]).first();
+            await dropObject(env, image?.object_key);
+            await db.prepare('DELETE FROM post_images WHERE id=?').bind(localImage[1]).run();
+          }
         }
         await db.prepare('DELETE FROM posts WHERE user_id=?').bind(id).run();
         const ownedSeries = (await db.prepare('SELECT id FROM series WHERE user_id=?').bind(id).all()).results;

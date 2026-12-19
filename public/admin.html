@@ -77,6 +77,15 @@
   .owner-panel h2{margin:0 0 6px;border:0;padding:0}
   .owner-panel p{margin:0;color:var(--muted);font-size:12px}
   select{font:inherit;background:rgba(5,13,28,.6);color:#eaf3ff;border:1px solid var(--line);border-radius:8px;padding:6px 9px}
+  .storage-strip{display:flex;align-items:flex-start;gap:10px;margin:14px 0 4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(12,26,52,.72);font-size:12.5px;line-height:1.55}
+  .storage-strip b{display:block;font-size:13px}
+  .storage-strip .dot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:none;background:#ffc46b}
+  .storage-strip.ok .dot{background:#4ade80}
+  .storage-strip small{display:block;color:var(--muted);font-size:11.5px}
+  .card,table,.gate,.owner-panel,.storage-strip{backdrop-filter:blur(10px);box-shadow:0 12px 30px rgba(0,0,0,.38)}
+  .card,table,.gate,.owner-panel,.storage-strip,button,input[type=search],select,.gate a.button,#toast{border-radius:10px}
+  .tag,.status{border-radius:4px}
+  .owner-panel h2{letter-spacing:-.02em}
 </style>
 </head>
 <body>
@@ -98,6 +107,7 @@
   </section>
   <h1>Site overview</h1>
   <div class="cards" id="counts"></div>
+  <div class="storage-strip" id="storage-note"></div>
 
   <h2>Members</h2>
   <div class="row-actions" style="margin-bottom:10px">
@@ -164,6 +174,12 @@ async function loadOverview() {
     ['users','Users'],['suspended','Suspended'],['videos','Videos'],['takenDown','Taken down'],['aiVideos','AI scenes'],['comments','Comments'],['subscriptions','Subscriptions'],
     ['posts','Posts'],['series','Series'],['warnings','Warnings']
   ].map(([k, label]) => `<div class="card"><b>${esc(d.counts[k] ?? 0)}</b><span>${label}</span></div>`).join('');
+  const media = d.media || {};
+  const mb = ((media.d1Bytes || 0) / 1048576).toFixed(1);
+  $('#storage-note').className = 'storage-strip' + (media.r2 ? ' ok' : '');
+  $('#storage-note').innerHTML = media.r2
+    ? `<span class="dot"></span><span><b>R2 active — videos, posters and images live in R2.</b><small>D1 keeps text and metadata only (${esc(media.d1Rows || 0)} leftover blob rows, ${mb} MB).</small></span>`
+    : `<span class="dot"></span><span><b>R2 is not enabled on this Cloudflare account yet.</b><small>Uploads currently fall back to D1 (${mb} MB stored in ${esc(media.d1Rows || 0)} rows). To finish the split: Cloudflare dashboard → R2 → Enable R2, create the bucket <code>arinx-media</code>, then add the <code>MEDIA</code> R2 binding to the Pages project and redeploy.</small></span>`;
 }
 
 async function loadUsers(q = '') {

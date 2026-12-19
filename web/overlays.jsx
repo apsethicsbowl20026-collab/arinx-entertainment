@@ -92,7 +92,7 @@ export function AuthModal({open, onClose, onDone, notify}) {
   );
 }
 
-export function UploadModal({open, onClose, user, maxMB = 16, series = [], onUploaded, onNeedAuth, notify}) {
+export function UploadModal({open, onClose, user, maxMB = 16, r2 = false, series = [], onUploaded, onNeedAuth, notify}) {
   const inputRef = useRef(null);
   const [tab, setTab] = useState('file');
   const [file, setFile] = useState(null);
@@ -278,7 +278,7 @@ export function UploadModal({open, onClose, user, maxMB = 16, series = [], onUpl
           {error && <div className="form-error">{error}</div>}
           {busy && <div className="progress-meter"><i style={{width: `${progress}%`}} /><span>{progress < 100 ? `Uploading ${progress}%` : 'Finishing…'}</span></div>}
           <div className="upload-foot">
-            <span className="upload-hint"><Zap size={14} />Efficient chunked storage · resumable playback</span>
+            <span className="upload-hint"><Zap size={14} />{r2 ? 'Stored in R2 · resumable playback' : 'D1 fallback · enable R2 for 50 MB uploads'}</span>
             <button className="btn btn-primary" disabled={busy || analyzing || !file}>{busy ? <Loader2 size={17} className="spin" /> : <UploadCloud size={17} />}{busy ? 'Publishing…' : 'Publish video'}</button>
           </div>
         </form>

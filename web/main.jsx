@@ -67,7 +67,8 @@ function App() {
 
   const videos = useMemo(() => mergeVideos(managed, catalog), [managed]);
   const maxMB = health?.uploadLimitMB || 16;
-  const storage = health?.storage === 'r2' ? 'R2' : 'D1';
+  const r2 = !!health?.r2;
+  const storage = r2 ? 'R2 video · D1 text' : 'R2 not enabled · D1 fallback';
 
   const toastSeqRef = useRef(0);
   const notify = useCallback((message, kind = 'ok') => {
@@ -372,7 +373,7 @@ function App() {
         <footer className="site-foot">
           <div className="foot-brand"><Logo /><span>Your world, in motion.</span></div>
           <div className="foot-meta">
-            <span className="foot-dot" />{storage} storage · {maxMB} MB uploads · edge delivery
+            <span className={cx('foot-dot', !r2 && 'warn')} />{storage} · {maxMB} MB uploads · edge delivery
           </div>
           <div className="foot-links">
             <a href="/admin">Admin</a>
@@ -403,7 +404,7 @@ function App() {
       </nav>
 
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} onDone={setUser} notify={notify} />
-      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} user={user} maxMB={maxMB} series={seriesList} onUploaded={uploaded} onNeedAuth={() => { setUploadOpen(false); setAuthOpen(true); }} notify={notify} />
+      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} user={user} maxMB={maxMB} r2={r2} series={seriesList} onUploaded={uploaded} onNeedAuth={() => { setUploadOpen(false); setAuthOpen(true); }} notify={notify} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} videos={videos} actions={actions} onNavigate={go} onOpenVideo={openVideo} />
       <SeriesModal open={seriesOpen} onClose={() => setSeriesOpen(false)} onCreated={created => { loadSeries(); go({page: 'seriesDetail', id: created.id}); }} notify={notify} />
       <Toasts items={toasts} onDismiss={id => setToasts(current => current.filter(toast => toast.id !== id))} />
